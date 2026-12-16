@@ -95,6 +95,15 @@
 
 通信协议与命令：TBD（UART 命令表、CAN 报文定义、EtherCAT 对象字典索引，定型后填）。
 
+## SDK 版本与来源
+
+- 本仓库已内置完整的先楫官方 `sdk_env` 开发环境（`hpm_sdk` + RISC-V 工具链 `toolchains/` + 构建调试工具 `tools/` + 图形工程生成器 `start_gui.exe`），克隆后即可使用，无需另行下载 SDK。
+- 内置的 `hpm_sdk` 版本：**v1.13.0**（官方发布于 2026-09-30，可核对 `hpm_sdk/VERSION` 与 `hpm_sdk/CHANGELOG.md`）。
+- 官方仓库（HPMicro）：
+  - hpm_sdk：https://github.com/hpmicro/hpm_sdk
+  - sdk_env（整合包）：https://github.com/hpmicro/sdk_env
+- 本板级包已置于 `hpm_sdk/boards/hpm5e31mc/`，仅做板级适配，未改动 SDK 源码。
+
 ## 快速上手
 
 1. 上电：检查 PWR_LED；启动配置已固定 NOR flash，无需拨码
@@ -104,12 +113,10 @@
 
 ## 软件使用（拿到板子后如何跑起来）
 
-本板卡的软件形态是 HPM SDK 自定义板级支持包（BSP），位于本仓库 `board/hpm5e31mc/`，**不修改 SDK 任何源码**。拿到板子后：
+本仓库已内置完整的 `sdk_env` 开发环境（含 SDK、工具链、构建工具与 start_gui），板级支持包（BSP）也已经装进 `hpm_sdk/boards/hpm5e31mc/`，**无需再手工克隆 SDK 或复制 BSP，clone 本仓库即可用**；SDK 源码未做任何改动，仅新增板级文件。
 
-1. 准备开发环境：克隆官方 `hpmicro/hpm_sdk`（建议放进官方 `sdk_env` 目录结构内），装 RISC-V 工具链（rv32imac_zicsr_zifencei multilib），推荐直接用官方 sdk_env 整合包（自带 start_gui / CMake / Ninja）。
-2. 安装 BSP（两步复制，无需改任何代码）：
-   - 本仓库 `board/hpm5e31mc/` 整个文件夹 → `hpm_sdk/boards/hpm5e31mc/`
-   - 本仓库 `board/hpm5e31mc/hpm5e31mc.cfg` → `hpm_sdk/boards/openocd/boards/hpm5e31mc.cfg`
+1. 准备开发环境：clone 本仓库即可，SDK、RISC-V 工具链（rv32imac_zicsr_zifencei multilib）、CMake/Ninja、start_gui 均已内置，无需另行下载。
+2. 板级包已就位：`hpm_sdk/boards/hpm5e31mc/`（`board.c/h`、`pinmux.c/h`、`clock.c/h`、`hpm5e31mc.yaml`、`hpm5e31mc.cfg` 等齐全）。若要用命令行方式构建，另把 `hpm_sdk/boards/hpm5e31mc/hpm5e31mc.cfg` 复制一份到 `hpm_sdk/boards/openocd/boards/hpm5e31mc.cfg`（start_gui 可直接使用板级目录内的 cfg，无需此步）。
 3. start_gui 里 Board 选 **hpm5e31mc**，选例程（hello_world / uart_tamagawa / ecat_io / ecat_cia402 / bldc_foc 均已验证），Generate 生成工程后编译烧录。
 
 下载器默认 **FT2232HL**（BSP 已按此配置）；换其他调试器只需改 `hpm5e31mc.yaml` 的 `openocd-probe` 字段。
