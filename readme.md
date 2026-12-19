@@ -3,6 +3,17 @@
 本仓库已经内置完整的 `sdk_env` 开发环境（`hpm_sdk`、RISC-V 工具链、CMake/Ninja、OpenOCD 与 `start_gui`），板级支持包（BSP）也已放进 `hpm_sdk/boards/hpm5e31mc/`。克隆本仓库后即可生成、编译、烧录和调试，不需要另外下载 SDK，也不需要再复制 BSP。
 
 > 适用板卡：B-HM-5E00-24V / `hpm5e31mc`（MCU：HPM5E31IPB1，eLQFP100，片内 1 MB Flash）
+>
+> 硬件购买地址：[shop69319031.taobao.com](https://shop69319031.taobao.com)  
+> 开源硬件地址：[oshwhub.com/mengydz](https://oshwhub.com/mengydz)
+>
+> FT2232 下载器实物：
+>
+> ![FT2232 下载器](doc/img/ft2232_module.jpg)
+>
+> 开发板实物：
+>
+> ![开发板实物](doc/img/board_photo.jpg)
 
 ---
 
