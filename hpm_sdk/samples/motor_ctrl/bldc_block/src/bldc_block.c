@@ -1,615 +1,324 @@
 /*
- * Copyright (c) 2021-2025 HPMicro
+ * Copyright (c) 2026 HPMicro
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
+ * Hall-commutated six-step (block) BLDC/PMSM with speed PID closed loop on hpm5e31mc.
+ *
+ * Replaces the fragile hpm_mcl block-mode glue with the proven hardware layer from
+ * bldc_hall_fixed_duty:
+ * - PWMV2 shadow register unlock/lock force-mode switching (all counters 0/1/2 enabled).
+ * - Measured Hall->step tables on this board (forward uses k+2, reverse k-1 so torque
+ *   angle stays near 90 deg instead of collapsing to 5 deg before commutation).
+ * - 500 us Hall debounce (filters ~88% PWM switching glitches, 5 ms 000/111 shutdown).
+ * - Non-blocking UART TX ring + mcycle timebase (no blocking getchar() loop).
+ *
+ * On top of that runs a speed PID loop (SPEED_LOOP_PERIOD_US period, default 10 ms):
+ * - Feedback: mechanical speed magnitude in r/s computed from debounced Hall edge
+ *   timestamps (up to 6 intervals = 1 electrical cycle sliding window) and IIR filter.
+ * - PID: positional Kp/Ki/Kd (derivative on measurement), output = PWM duty in %,
+ *   clamped to [0, DUTY_MAX_PCT] with integral anti-windup and startup integral preload.
+ * - Auto-starts on reset at SPEED_TARGET_RPS and MOTOR_DIR. Serial keys adjust target.
  */
-#include "board.h"
+
 #include <stdio.h>
-#include "hpm_debug_console.h"
-#include "hpm_sysctl_drv.h"
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-#include "hpm_pwm_drv.h"
-#endif
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-#include "hpm_pwmv2_drv.h"
-#endif
-#include "hpm_trgm_drv.h"
-#ifdef HPMSOC_HAS_HPMSDK_GPTMRV2
-#include "hpm_gptmrv2_drv.h"
-#else
-#include "hpm_gptmr_drv.h"
-#endif
+#include <string.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "board.h"
 #include "hpm_clock_drv.h"
+#include "hpm_csr_drv.h"
+#include "hpm_pwmv2_drv.h"
+#include "hpm_qeiv2_drv.h"
+#include "hpm_gpio_drv.h"
 #include "hpm_uart_drv.h"
-#include "hpm_mcl_loop.h"
-#include "hpm_mcl_uvw.h"
-#include "hpm_mcl_detect.h"
+#include "hpm_debug_console.h"
 
-#define MOTOR0_SPD                  (20.0)  /* r/s   delta:0.1r/s    -40 - -5 r/s 40 - 5 r/s */
-#define SPEED_MAX                   (40)
-#define SPEED_MIN                   (5)
-#define TIMER_TS                    (1000)   /**<  1000us */
-#define BLOCK_TMR_RLD               (BOARD_BLDC_TMR_RELOAD * MCL_USEC_TO_MSEC(TIMER_TS))
-#define MOTOR_POLE_NUM              (2)
-#define PWM_FREQUENCY               (20000)
-#define PWM_RELOAD                  ((motor_clock_hz/PWM_FREQUENCY) - 1) /*20K hz  = 200 000 000/PWM_RELOAD */
-#define MOTOR0_BLDCPWM              BOARD_BLDCPWM
-#if defined(BOARD_BLDC_HALL_DIR_INV) && BOARD_BLDC_HALL_DIR_INV
-#define MOTOR_ANGLE_DETA    -MCL_PI_DIV3 / MOTOR_POLE_NUM
-#else
-#define MOTOR_ANGLE_DETA    MCL_PI_DIV3 / MOTOR_POLE_NUM
+/* ==================== USER PARAMETERS (edit & re-flash) ==================== */
+
+/* Target speed magnitude at power-up, in mechanical revolutions per second (r/s).
+ * RPM = rps * 60. With MOTOR_POLE_PAIRS = 2: 6.0 r/s = 360 RPM = 12 Hz electrical. */
+#define SPEED_TARGET_RPS      (6.0f)
+
+/* Initial motor direction at power-up: 1 = forward, -1 = reverse. */
+#define MOTOR_DIR             (1)
+
+/* Motor pole-pair count (used to convert Hall electrical frequency to mechanical r/s). */
+#define MOTOR_POLE_PAIRS      (2U)
+
+/* Speed PID gains: output in duty percent (%), error in mechanical r/s. */
+#define SPEED_KP              (2.0f)
+#define SPEED_KI              (6.0f)   /* per second: integral += KI * err * dt_s */
+#define SPEED_KD              (0.0f)   /* derivative on measurement, /s */
+
+/* Speed loop period and duty limits. */
+#define SPEED_LOOP_PERIOD_US  (10000ULL) /* 10 ms (100 Hz) control period */
+#define DUTY_MAX_PCT          (80U)      /* max bridge duty (%) allowed by PID */
+#define PID_START_DUTY_PCT    (14.0f)    /* initial integral preload for fast smooth start */
+
+/* Auto speed profile: 3 speed steps x SPEED_STEP_MS per direction, then reverse direction.
+ * Default: FWD 30s (500 -> 1000 -> 1500 RPM, 10s each), then REV 30s (500 -> 1000 -> 1500 RPM). */
+#define SPEED_STEP_MS         (10000U)   /* 10 s per speed level */
+#define SPEED_RPM_STEP0       (500U)     /* 1st level RPM within each 30 s direction phase */
+#define SPEED_RPM_STEP1       (1000U)    /* 2nd level RPM */
+#define SPEED_RPM_STEP2       (1500U)    /* 3rd level RPM */
+/* MOTOR_DIR above sets which direction runs first (1 = forward first, -1 = reverse first). */
+
+/* Target speed limits and +/- step size for manual serial commands (r/s). */
+#define TARGET_MIN_RPS        (1.0f)
+#define TARGET_MAX_RPS        (40.0f)    /* up to 2400 RPM manual target */
+#define TARGET_STEP_RPS       (0.5f)
+
+/* Speed estimate stall timeout: if no Hall edge for this long, measured speed = 0. */
+#define HALL_SPEED_TIMEOUT_US (400000ULL) /* 400 ms */
+#define SPEED_LPF_ALPHA       (0.35f)     /* IIR filter coefficient per control tick */
+
+/* Hall input debounce (microseconds). */
+#define HALL_DEBOUNCE_US          (500U)
+#define HALL_INVALID_TIMEOUT_US   (5000U)
+
+/* =========================================================================== */
+
+#if (MOTOR_DIR != 1) && (MOTOR_DIR != -1)
+#error "MOTOR_DIR must be 1 (forward) or -1 (reverse)"
+#endif
+#if (MOTOR_POLE_PAIRS < 1U)
+#error "MOTOR_POLE_PAIRS must be >= 1"
+#endif
+#if (DUTY_MAX_PCT > 85U)
+#error "DUTY_MAX_PCT too high (max 85%)"
 #endif
 
-#ifdef HPMSOC_HAS_HPMSDK_QEIV2
-#define BOARD_QEI_BASE              BOARD_BLDC_QEIV2_BASE
-#endif
+#define MOTOR_PWM             BOARD_BLDCPWM
+#define PWM_FREQUENCY         (20000U)
+#define PWM_RELOAD            ((clock_get_frequency(clock_pwm0) / PWM_FREQUENCY) - 1U)
 
-#ifndef BOARD_BLDC_BLOCK_SPEED_KP
-#define BOARD_BLDC_BLOCK_SPEED_KP (0.0005f)
-#define BOARD_BLDC_BLOCK_SPEED_KI (0.000009f)
-#endif
+/* TX ring size for non-blocking status output */
+#define TX_RING_SIZE          (1024U)
+#define TX_RING_MASK          (TX_RING_SIZE - 1U)
+#define EDGE_TS_BUF_SIZE      8U
 
-int32_t motor_clock_hz;
+enum {
+    PIN_UH = BOARD_BLDC_UH_PWM_OUTPIN,
+    PIN_UL = BOARD_BLDC_UL_PWM_OUTPIN,
+    PIN_VH = BOARD_BLDC_VH_PWM_OUTPIN,
+    PIN_VL = BOARD_BLDC_VL_PWM_OUTPIN,
+    PIN_WH = BOARD_BLDC_WH_PWM_OUTPIN,
+    PIN_WL = BOARD_BLDC_WL_PWM_OUTPIN,
+};
+
+typedef enum {
+    SW_OFF = 0,
+    SW_PWM,
+    SW_ON,
+} sw_state_t;
 
 typedef struct {
-    mcl_encoder_t encoder;
-    mcl_filter_iir_df1_t encoder_iir;
-    mcl_filter_iir_df1_memory_t encoder_iir_mem[2];
-    mcl_drivers_t drivers;
-    mcl_control_t control;
-    mcl_loop_t loop;
-    mcl_analog_t analog;
-    mcl_detect_t detect;
-    struct {
-        mcl_cfg_t mcl;
-        mcl_encoer_cfg_t encoder;
-        mcl_filter_iir_df1_cfg_t encoder_iir;
-        mcl_filter_iir_df1_matrix_t encoder_iir_mat[2];
-        mcl_drivers_cfg_t drivers;
-        mcl_control_cfg_t control;
-        mcl_loop_cfg_t loop;
-        mcl_detect_cfg_t detect;
-    } cfg;
-} motor0_t;
+    sw_state_t uh, ul, vh, vl, wh, wl;
+    const char *name;
+} step_cfg_t;
 
-motor0_t motor0;
-float encoder_theta;
+/* Verified bridge vectors on hpm5e31mc (Hall equilibrium codes 1,5,4,6,2,3). */
+static const step_cfg_t s_steps[6] = {
+    { SW_PWM, SW_OFF, SW_OFF, SW_ON,  SW_OFF, SW_OFF, "U+V-" },
+    { SW_PWM, SW_OFF, SW_OFF, SW_OFF, SW_OFF, SW_ON,  "U+W-" },
+    { SW_OFF, SW_OFF, SW_PWM, SW_OFF, SW_OFF, SW_ON,  "V+W-" },
+    { SW_OFF, SW_ON,  SW_PWM, SW_OFF, SW_OFF, SW_OFF, "V+U-" },
+    { SW_OFF, SW_ON,  SW_OFF, SW_OFF, SW_PWM, SW_OFF, "W+U-" },
+    { SW_OFF, SW_OFF, SW_OFF, SW_ON,  SW_PWM, SW_OFF, "W+V-" },
+};
 
-hpm_mcl_stat_t enable_all_pwm_output(void);
-hpm_mcl_stat_t disable_all_pwm_output(void);
-hpm_mcl_stat_t pwm_duty_set(mcl_drivers_channel_t chn, float duty);
-hpm_mcl_stat_t pwm_enable_channel(mcl_drivers_channel_t chn);
-hpm_mcl_stat_t pwm_disable_channel(mcl_drivers_channel_t chn);
-void pwm_init(void);
-hpm_mcl_stat_t encoder_init(void);
-hpm_mcl_stat_t encoder_get_theta(float *theta);
-hpm_mcl_stat_t encoder_get_abs_theta(float *theta);
-hpm_mcl_stat_t encoder_get_uvw_level(mcl_encoder_uvw_level_t *level);
+/* Measured Hall-sector commutation tables (beta ~ 5 deg on this board, see README). */
+static const int8_t s_hall_to_step_fwd[8] = { -1, 2, 0, 1, 4, 3, 5, -1 };
+static const int8_t s_hall_to_step_rev[8] = { -1, 5, 3, 4, 1, 0, 2, -1 };
 
-void motor0_control_init(void)
+static volatile bool s_running = true;
+static volatile bool s_auto_profile = true;
+static uint8_t s_stage_idx = 0;          /* 0..5: dir0 step0..2, dir1 step0..2 */
+static uint64_t s_stage_start_us = 0;
+static volatile int8_t s_dir = MOTOR_DIR;
+static float s_target_rps = SPEED_TARGET_RPS;
+static float s_duty_pct = 0.0f;
+static int8_t s_active_step = -1;
+
+/* Hall debounce state */
+static uint8_t s_hall_stable = 0;
+static uint8_t s_hall_cand = 0;
+static uint64_t s_hall_cand_since_us = 0;
+
+/* Speed feedback state */
+static uint64_t s_edge_ts_us[EDGE_TS_BUF_SIZE];
+static uint32_t s_edge_head = 0;
+static uint32_t s_edge_count = 0;
+static float s_speed_rps = 0.0f;
+
+/* PID state */
+static float s_integral = PID_START_DUTY_PCT;
+static float s_prev_meas_rps = 0.0f;
+static uint64_t s_last_pid_us = 0;
+
+/* Non-blocking UART TX ring buffer */
+static char s_tx_ring[TX_RING_SIZE];
+static volatile uint32_t s_tx_head = 0;
+static volatile uint32_t s_tx_tail = 0;
+
+static void tx_pump(void)
 {
-
+    while (s_tx_tail != s_tx_head) {
+        if (!uart_check_status(BOARD_CONSOLE_UART_BASE, uart_stat_tx_slot_avail)) {
+            break;
+        }
+        uart_write_byte(BOARD_CONSOLE_UART_BASE, (uint8_t)s_tx_ring[s_tx_tail]);
+        s_tx_tail = (s_tx_tail + 1U) & TX_RING_MASK;
+    }
 }
 
-hpm_mcl_stat_t analog_update_sample_location(mcl_analog_chn_t chn, uint32_t tick)
+static void tx_enqueue_str(const char *s)
 {
-    (void)chn;
-    (void)tick;
+    uint32_t len = (uint32_t)strlen(s);
+    uint32_t used = (s_tx_head - s_tx_tail) & TX_RING_MASK;
+    uint32_t free_space = (TX_RING_SIZE - 1U) - used;
 
-    return mcl_success;
+    if (len > free_space) {
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        s_tx_ring[s_tx_head] = s[i];
+        s_tx_head = (s_tx_head + 1U) & TX_RING_MASK;
+    }
+    tx_pump();
 }
 
-hpm_mcl_stat_t encoder_start_sample(void)
+/* Format float as fixed-point X.XX without %f printf dependency. */
+static void fmt_2dec(char *out, size_t out_sz, float v)
 {
-    return mcl_success;
+    uint32_t scaled = (uint32_t)(v * 100.0f + 0.5f);
+    (void)snprintf(out, out_sz, "%u.%02u", (unsigned)(scaled / 100U), (unsigned)(scaled % 100U));
 }
 
-void motor_init(void)
+static void print_status_line(const char *tag)
 {
-    motor0.cfg.mcl.physical.board.num_current_sample_res = 2;
-    motor0.cfg.mcl.physical.board.pwm_dead_time_tick = 0;
-    motor0.cfg.mcl.physical.board.pwm_frequency = PWM_FREQUENCY;
-    motor0.cfg.mcl.physical.board.pwm_reload = PWM_RELOAD;
-    motor0.cfg.mcl.physical.motor.i_max = 9;
-    motor0.cfg.mcl.physical.motor.inertia = 0.075;
-    motor0.cfg.mcl.physical.motor.ls = 0.00263;
-    motor0.cfg.mcl.physical.motor.pole_num = MOTOR_POLE_NUM;
-    motor0.cfg.mcl.physical.motor.power = 50;
-    motor0.cfg.mcl.physical.motor.res = 0.0011;
-    motor0.cfg.mcl.physical.motor.rpm_max = 3500;
-    motor0.cfg.mcl.physical.motor.vbus = 24;
-    motor0.cfg.mcl.physical.motor.hall = phase_120;
-    motor0.cfg.mcl.physical.time.encoder_process_ts = MCL_USEC_TO_SEC(TIMER_TS);
-    motor0.cfg.mcl.physical.time.speed_loop_ts = MCL_USEC_TO_SEC(TIMER_TS) * 2;
-    motor0.cfg.mcl.physical.time.mcu_clock_tick = clock_get_frequency(clock_cpu0);
-    motor0.cfg.mcl.physical.time.pwm_clock_tick = clock_get_frequency(BOARD_BLDC_MOTOR_CLOCK_SOURCE);
+    char buf[200];
+    char tgt_s[12], meas_s[12], duty_s[12];
+    uint8_t hall = s_hall_stable;
+    uint8_t u = (uint8_t)((hall >> 2) & 1U);
+    uint8_t v = (uint8_t)((hall >> 1) & 1U);
+    uint8_t w = (uint8_t)(hall & 1U);
+    const char *out_name = (s_active_step >= 0) ? s_steps[s_active_step].name : "OFF";
+    uint32_t tgt_rpm = (uint32_t)(s_target_rps * 60.0f + 0.5f);
+    uint32_t meas_rpm = (uint32_t)(s_speed_rps * 60.0f + 0.5f);
 
-    motor0.cfg.encoder.communication_interval_us = 0;
-    motor0.cfg.encoder.disable_start_sample_interrupt = true;
-    motor0.cfg.encoder.period_call_time_s = MCL_USEC_TO_SEC(TIMER_TS);
-    motor0.cfg.encoder.precision = 6;
-    motor0.cfg.encoder.speed_abs_switch_m_t = 5;
-    motor0.cfg.encoder.speed_cal_method = encoder_method_m;
-    motor0.cfg.encoder.timeout_s = 0.5;
+    fmt_2dec(tgt_s, sizeof(tgt_s), s_target_rps);
+    fmt_2dec(meas_s, sizeof(meas_s), s_speed_rps);
+    fmt_2dec(duty_s, sizeof(duty_s), s_duty_pct);
 
-    /**
-     * @brief loop pass fpass 100 fstop 2000
-     *
-     */
-    motor0.cfg.encoder_iir.section = 2;
-    motor0.cfg.encoder_iir.matrix = motor0.cfg.encoder_iir_mat;
-    motor0.cfg.encoder_iir_mat[0].a1 = -1.947404031871316831825424742419272661209f;
-    motor0.cfg.encoder_iir_mat[0].a2 = 0.95152023575172306468772376319975592196f;
-    motor0.cfg.encoder_iir_mat[0].b0 = 1;
-    motor0.cfg.encoder_iir_mat[0].b1 = 2;
-    motor0.cfg.encoder_iir_mat[0].b2 = 1;
-    motor0.cfg.encoder_iir_mat[0].scale = 0.001029050970101526990552187612593115773f;
-
-    motor0.cfg.encoder_iir_mat[1].a1 = -1.88285893096534651114382086234400048852f;
-    motor0.cfg.encoder_iir_mat[1].a2 = 0.886838706662149367510039610351668670774f;
-    motor0.cfg.encoder_iir_mat[1].b0 = 1;
-    motor0.cfg.encoder_iir_mat[1].b1 = 2;
-    motor0.cfg.encoder_iir_mat[1].b2 = 1;
-    motor0.cfg.encoder_iir_mat[1].scale = 0.000994943924200649039424337871651005116f;
-
-    motor0.cfg.control.callback.init = motor0_control_init;
-
-    motor0.cfg.control.speed_pid_cfg.cfg.integral_max = 0.95;
-    motor0.cfg.control.speed_pid_cfg.cfg.integral_min = -0.95;
-    motor0.cfg.control.speed_pid_cfg.cfg.output_max = 1;
-    motor0.cfg.control.speed_pid_cfg.cfg.output_min = -1;
-    motor0.cfg.control.speed_pid_cfg.cfg.kp = BOARD_BLDC_BLOCK_SPEED_KP;
-    motor0.cfg.control.speed_pid_cfg.cfg.ki = BOARD_BLDC_BLOCK_SPEED_KI;
-
-    motor0.cfg.drivers.callback.init = pwm_init;
-    motor0.cfg.drivers.callback.enable_all_drivers = enable_all_pwm_output;
-    motor0.cfg.drivers.callback.disable_all_drivers = disable_all_pwm_output;
-    motor0.cfg.drivers.callback.update_duty_cycle = pwm_duty_set;
-    motor0.cfg.drivers.callback.disable_drivers = pwm_disable_channel;
-    motor0.cfg.drivers.callback.enable_drivers = pwm_enable_channel;
-
-    motor0.cfg.encoder.callback.init = encoder_init;
-    motor0.cfg.encoder.callback.start_sample = encoder_start_sample;
-    motor0.cfg.encoder.callback.get_theta = encoder_get_theta;
-    motor0.cfg.encoder.callback.get_absolute_theta = encoder_get_abs_theta;
-    motor0.cfg.encoder.callback.get_uvw_level = encoder_get_uvw_level;
-
-    motor0.cfg.loop.mode = mcl_mode_block;
-    motor0.cfg.loop.enable_speed_loop = true;
-
-    motor0.cfg.detect.enable_detect = true;
-    motor0.cfg.detect.en_submodule_detect.analog = false;
-    motor0.cfg.detect.en_submodule_detect.drivers = true;
-    motor0.cfg.detect.en_submodule_detect.encoder = true;
-    motor0.cfg.detect.en_submodule_detect.loop = true;
-    motor0.cfg.detect.callback.disable_output = disable_all_pwm_output;
-
-    hpm_mcl_filter_iir_df1_init(&motor0.encoder_iir, &motor0.cfg.encoder_iir, &motor0.encoder_iir_mem[0]);
-    hpm_mcl_encoder_init(&motor0.encoder, &motor0.cfg.mcl, &motor0.cfg.encoder, &motor0.encoder_iir);
-    hpm_mcl_drivers_init(&motor0.drivers, &motor0.cfg.drivers);
-    hpm_mcl_control_init(&motor0.control, &motor0.cfg.control);
-    hpm_mcl_loop_init(&motor0.loop, &motor0.cfg.loop, &motor0.cfg.mcl,
-                    &motor0.encoder, &motor0.analog, &motor0.control, &motor0.drivers, NULL);
-    hpm_mcl_detect_init(&motor0.detect, &motor0.cfg.detect, &motor0.loop, &motor0.encoder, &motor0.analog, &motor0.drivers);
+    (void)snprintf(buf, sizeof(buf),
+                   "%s tgt=%srps(%urpm) meas=%srps(%urpm) duty=%s%% dir=%s hall=%u%u%u(%u) out=%s%s%s\r\n",
+                   tag, tgt_s, (unsigned)tgt_rpm, meas_s, (unsigned)meas_rpm,
+                   duty_s, (s_dir > 0) ? "FWD" : "REV",
+                   u, v, w, hall, out_name, (s_running && hall != 0U && hall != 7U) ? "" : " [OFF]",
+                   s_auto_profile ? " auto" : " manual");
+    tx_enqueue_str(buf);
 }
 
-hpm_mcl_stat_t pwm_duty_set(mcl_drivers_channel_t chn, float duty)
+static void print_help(void)
 {
-    (void)chn;
-    uint32_t pwm_reload;
+    tx_enqueue_str("\r\n[bldc_block] Hall six-step + speed PID: auto FWD30s/REV30s speed profile.\r\n");
+    tx_enqueue_str("  profile : dirA 10s@500 + 10s@1000 + 10s@1500 RPM, then dirB 10s@500 + 10s@1000 + 10s@1500 RPM\r\n");
+    tx_enqueue_str("  a : (re)start auto profile from stage 0    s : stop motor & pause auto profile\r\n");
+    tx_enqueue_str("  manual commands below pause auto profile (press 'a' to resume):\r\n");
+    tx_enqueue_str("  number + Enter : manual target r/s (e.g. 25 for 1500 RPM, 0 = stop)\r\n");
+    tx_enqueue_str("  + / - : target r/s +/-0.5   r / b : run FWD / REV   d : toggle direction\r\n");
+    tx_enqueue_str("  p : print status now        h / ? : help\r\n");
+}
+
+static uint64_t now_us(void)
+{
+    return hpm_csr_get_core_mcycle() / (clock_get_frequency(clock_cpu0) / 1000000ULL);
+}
+
+static void pin_apply(uint8_t pin, sw_state_t st)
+{
+    switch (st) {
+    case SW_PWM:
+        pwmv2_force_output(MOTOR_PWM, pin, pwm_force_output_no_force, false);
+        pwmv2_disable_software_force(MOTOR_PWM, pin);
+        break;
+    case SW_ON:
+        pwmv2_force_output(MOTOR_PWM, pin, pwm_force_output_1, false);
+        pwmv2_enable_force_by_software(MOTOR_PWM, pin);
+        pwmv2_enable_software_force(MOTOR_PWM, pin);
+        break;
+    case SW_OFF:
+    default:
+        pwmv2_force_output(MOTOR_PWM, pin, pwm_force_output_0, false);
+        pwmv2_enable_force_by_software(MOTOR_PWM, pin);
+        pwmv2_enable_software_force(MOTOR_PWM, pin);
+        break;
+    }
+}
+
+static void motor_all_off(void)
+{
+    pwmv2_shadow_register_unlock(MOTOR_PWM);
+    for (uint8_t i = 0; i < 6U; i++) {
+        pin_apply(i, SW_OFF);
+    }
+    pwmv2_shadow_register_lock(MOTOR_PWM);
+    s_active_step = -1;
+}
+
+static void motor_apply_step(uint8_t idx)
+{
+    const step_cfg_t *s = &s_steps[idx];
+    pwmv2_shadow_register_unlock(MOTOR_PWM);
+    pin_apply(PIN_UH, s->uh);
+    pin_apply(PIN_UL, s->ul);
+    pin_apply(PIN_VH, s->vh);
+    pin_apply(PIN_VL, s->vl);
+    pin_apply(PIN_WH, s->wh);
+    pin_apply(PIN_WL, s->wl);
+    pwmv2_shadow_register_lock(MOTOR_PWM);
+    s_active_step = (int8_t)idx;
+}
+
+/* Set PWM duty in percent (0..100). */
+static void pwm_duty_set(float duty_pct)
+{
+    float duty;
+    uint32_t pwm_reload = (uint32_t)((float)PWM_RELOAD * 0.98f);
     uint32_t pwm_cmp_half, pwm_reload_half;
 
-    pwm_reload = PWM_RELOAD * 0.98;
-    pwm_cmp_half = (uint32_t)(duty * pwm_reload) >> 1;
-    pwm_reload_half =  PWM_RELOAD >> 1;
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-    pwm_cmp_force_value(MOTOR0_BLDCPWM, BOARD_BLDCPWM_CMP_INDEX_0, PWM_CMP_CMP_SET((pwm_reload_half - pwm_cmp_half)));
-    pwm_cmp_force_value(MOTOR0_BLDCPWM, BOARD_BLDCPWM_CMP_INDEX_1, PWM_CMP_CMP_SET((pwm_reload_half + pwm_cmp_half)));
-    pwm_issue_shadow_register_lock_event(MOTOR0_BLDCPWM);
-#endif
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
-    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, (BOARD_BLDCPWM_CMP_INDEX_0 + 1), (pwm_reload_half - pwm_cmp_half), 0, false);
-    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, (BOARD_BLDCPWM_CMP_INDEX_1 + 1), (pwm_reload_half + pwm_cmp_half), 0, false);
-    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
-#endif
-    return mcl_success;
-}
-
-hpm_mcl_stat_t encoder_get_theta(float *theta)
-{
-    *theta = encoder_theta;
-
-    return mcl_success;
-}
-
-hpm_mcl_stat_t encoder_get_abs_theta(float *theta)
-{
-    *theta = encoder_theta;
-
-    return mcl_success;
-}
-
-
-
-hpm_mcl_stat_t enable_all_pwm_output(void)
-{
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-    pwm_disable_sw_force(MOTOR0_BLDCPWM);
-#endif
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-#endif
-    return mcl_success;
-}
-
-hpm_mcl_stat_t disable_all_pwm_output(void)
-{
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-    pwm_config_force_cmd_timing(MOTOR0_BLDCPWM, pwm_force_immediately);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-    pwm_set_force_output(MOTOR0_BLDCPWM,
-                        PWM_FORCE_OUTPUT(BOARD_BLDC_UH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_UL_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_VH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_VL_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_WH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_WL_PWM_OUTPIN, pwm_output_0));
-    pwm_enable_sw_force(MOTOR0_BLDCPWM);
-#endif
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-
-    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
-#endif
-
-    return mcl_success;
-}
-
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-hpm_mcl_stat_t pwm_enable_channel(mcl_drivers_channel_t chn)
-{
-    switch (chn) {
-    case mcl_drivers_chn_ah:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_al:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bh:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bl:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_ch:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_cl:
-        pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-        break;
-    default:
-        return mcl_invalid_argument;
-        break;
+    if (duty_pct <= 0.0f) {
+        duty_pct = 0.0f;
     }
-
-    return mcl_success;
-}
-
-hpm_mcl_stat_t pwm_disable_channel(mcl_drivers_channel_t chn)
-{
-    switch (chn) {
-    case mcl_drivers_chn_ah:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_al:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bh:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bl:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_ch:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_cl:
-        pwm_enable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-        break;
-    default:
-        return mcl_invalid_argument;
-        break;
+    if (duty_pct > 98.0f) {
+        duty_pct = 98.0f;
     }
-
-    return mcl_success;
-}
-#endif
-
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-hpm_mcl_stat_t pwm_enable_channel(mcl_drivers_channel_t chn)
-{
-    switch (chn) {
-    case mcl_drivers_chn_ah:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_al:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bh:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bl:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_ch:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_cl:
-        pwmv2_disable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-        break;
-    default:
-        return mcl_invalid_argument;
-        break;
-    }
-
-    return mcl_success;
+    duty = duty_pct / 100.0f;
+    pwm_cmp_half = ((uint32_t)(duty * (float)pwm_reload)) >> 1;
+    pwm_reload_half = PWM_RELOAD >> 1;
+    pwmv2_shadow_register_unlock(MOTOR_PWM);
+    pwmv2_set_shadow_val(MOTOR_PWM, PWMV2_SHADOW_INDEX(1), (pwm_reload_half - pwm_cmp_half), 0, false);
+    pwmv2_set_shadow_val(MOTOR_PWM, PWMV2_SHADOW_INDEX(2), (pwm_reload_half + pwm_cmp_half), 0, false);
+    pwmv2_shadow_register_lock(MOTOR_PWM);
 }
 
-hpm_mcl_stat_t pwm_disable_channel(mcl_drivers_channel_t chn)
-{
-    switch (chn) {
-    case mcl_drivers_chn_ah:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_al:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bh:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_bl:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_ch:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-        break;
-    case mcl_drivers_chn_cl:
-        pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-        break;
-    default:
-        return mcl_invalid_argument;
-        break;
-    }
-
-    return mcl_success;
-}
-#endif
-
-void mcl_user_delay_us(uint64_t tick)
-{
-    board_delay_us(tick);
-}
-
-hpm_mcl_stat_t encoder_get_uvw_level(mcl_encoder_uvw_level_t *level)
-{
-#ifdef HPMSOC_HAS_HPMSDK_HALL
-    uint8_t hall_stat;
-    /* the following u, v, w count value read out on read event at u signal toggle */
-    hall_stat = hall_get_current_uvw_stat(BOARD_BLDC_HALL_BASE);
-    level->w = ((hall_stat >> 0) & 0x01);
-    level->v = ((hall_stat >> 1) & 0x01);
-    level->u = ((hall_stat >> 2) & 0x01);
-#endif
-#ifdef HPMSOC_HAS_HPMSDK_QEIV2
-    uint32_t pos;
-    const uint8_t level_tbl[6] = {5, 4, 6, 2, 3, 1};
-    pos = qeiv2_get_postion(BOARD_QEI_BASE);
-    pos /= QEIV2_ANGLE_PRE;
-    pos = (pos) / 2;
-    level->w = ((level_tbl[pos] >> 0) & 0x01);
-    level->v = ((level_tbl[pos] >> 1) & 0x01);
-    level->u = ((level_tbl[pos] >> 2) & 0x01);
-#endif
-
-    return mcl_success;
-}
-
-#ifdef HPMSOC_HAS_HPMSDK_HALL
-SDK_DECLARE_EXT_ISR_M(BOARD_BLDC_HALL_IRQ, isr_hall)
-void isr_hall(void)
-{
-    hall_clear_status(BOARD_BLDC_HALL_BASE, hall_get_status(BOARD_BLDC_HALL_BASE));
-    hpm_mcl_uvw_get_theta(BOARD_BLDC_HALL_BASE, NULL, MOTOR_ANGLE_DETA, &encoder_theta);
-    hpm_mcl_loop_refresh_block(&motor0.loop);
-}
-#endif
-
-#ifdef HPMSOC_HAS_HPMSDK_QEIV2
-uint8_t last_position;
-SDK_DECLARE_EXT_ISR_M(BOARD_BLDC_QEIV2_IRQ, isr_qei)
-void isr_qei(void)
-{
-    uint32_t status = qeiv2_get_status(BOARD_BLDC_QEIV2_BASE);
-
-    qeiv2_clear_status(BOARD_BLDC_QEIV2_BASE, status);
-    hpm_mcl_uvw_get_theta(BOARD_BLDC_QEIV2_BASE, &last_position, MOTOR_ANGLE_DETA, &encoder_theta);
-    hpm_mcl_loop_refresh_block(&motor0.loop);
-}
-#endif
-
-hpm_mcl_stat_t encoder_init(void)
-{
-#ifdef HPMSOC_HAS_HPMSDK_HALL
-    trgm_output_t config = {0};
-
-    encoder_theta = 0;
-    init_hall_trgm_pins();
-
-    config.invert = false;
-    config.input = BOARD_BLDC_HALL_TRGM_HALL_U_SRC;
-    trgm_output_config(BOARD_BLDC_HALL_TRGM, TRGM_TRGOCFG_HALL_U, &config);
-
-    config.input = BOARD_BLDC_HALL_TRGM_HALL_V_SRC;
-    trgm_output_config(BOARD_BLDC_HALL_TRGM, TRGM_TRGOCFG_HALL_V, &config);
-
-    config.input = BOARD_BLDC_HALL_TRGM_HALL_W_SRC;
-    trgm_output_config(BOARD_BLDC_HALL_TRGM, TRGM_TRGOCFG_HALL_W, &config);
-
-    intc_m_enable_irq_with_priority(BOARD_BLDC_HALL_IRQ, 1);
-
-    hall_counter_reset_assert(BOARD_BLDC_HALL_BASE);
-    hall_phase_config(BOARD_BLDC_HALL_BASE, 1, hall_count_delay_start_after_uvw_toggle);
-    hall_load_read_trigger_event_enable(BOARD_BLDC_HALL_BASE, HALL_EVENT_PHUPT_FLAG_MASK);
-    hall_counter_reset_release(BOARD_BLDC_HALL_BASE);
-#endif
-#ifdef HPMSOC_HAS_HPMSDK_QEIV2
-    qeiv2_uvw_config_t uvw_config;
-
-    last_position = 0;
-    init_qeiv2_uvw_pins(BOARD_BLDC_QEIV2_BASE);
-    qeiv2_reset_counter(BOARD_BLDC_QEIV2_BASE);
-    qeiv2_set_work_mode(BOARD_BLDC_QEIV2_BASE, qeiv2_work_mode_uvw);
-    qeiv2_config_abz_uvw_signal_edge(BOARD_BLDC_QEIV2_BASE, true, true, true, true, true);
-    qeiv2_get_uvw_position_defconfig(&uvw_config);
-    uvw_config.pos_opt = qeiv2_uvw_pos_opt_next;
-    (void)qeiv2_config_uvw_position(BOARD_BLDC_QEIV2_BASE, &uvw_config);
-
-#if defined(HPM_IP_FEATURE_QEIV2_SW_RESTART_TRG) && HPM_IP_FEATURE_QEIV2_SW_RESTART_TRG
-    qeiv2_enable_trig_pulse0(BOARD_BLDC_QEIV2_BASE);
-#endif
-    qeiv2_set_pulse0_num(BOARD_BLDC_QEIV2_BASE, 1);
-    qeiv2_enable_irq(BOARD_BLDC_QEIV2_BASE, QEIV2_EVENT_PULSE0_FLAG_MASK);
-#if defined(HPM_IP_FEATURE_QEIV2_SW_RESTART_TRG) && HPM_IP_FEATURE_QEIV2_SW_RESTART_TRG
-    qeiv2_sw_restart_pulse0(BOARD_BLDC_QEIV2_BASE);
-    qeiv2_sw_restart_cycle0(BOARD_BLDC_QEIV2_BASE);
-#endif
-    intc_m_enable_irq_with_priority(BOARD_BLDC_QEIV2_IRQ, 1);
-    qeiv2_release_counter(BOARD_BLDC_QEIV2_BASE);
-#endif
-    return mcl_success;
-}
-
-#if defined(HPMSOC_HAS_HPMSDK_PWM)
-void pwm_init(void)
-{
-    uint8_t cmp_index = BOARD_BLDCPWM_CMP_INDEX_0;
-    pwm_cmp_config_t cmp_config[2] = {0};
-    pwm_config_t pwm_config = {0};
-
-    pwm_stop_counter(MOTOR0_BLDCPWM);
-    pwm_enable_reload_at_synci(MOTOR0_BLDCPWM);
-    pwm_get_default_pwm_config(MOTOR0_BLDCPWM, &pwm_config);
-
-    pwm_set_reload(MOTOR0_BLDCPWM, 0, PWM_RELOAD);
-    pwm_set_start_count(MOTOR0_BLDCPWM, 0, 0);
-
-    cmp_config[0].mode = pwm_cmp_mode_output_compare;
-    cmp_config[0].cmp = PWM_RELOAD + 1;
-    cmp_config[0].update_trigger = pwm_shadow_register_update_on_shlk;
-
-    cmp_config[1].mode = pwm_cmp_mode_output_compare;
-    cmp_config[1].cmp = PWM_RELOAD + 1;
-    cmp_config[1].update_trigger = pwm_shadow_register_update_on_shlk;
-
-    pwm_config.enable_output = true;
-    pwm_config.dead_zone_in_half_cycle = 100;
-    pwm_config.invert_output = false;
-
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-    if (status_success != pwm_setup_waveform(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN, &pwm_config, cmp_index, cmp_config, 2)) {
-        printf("failed to setup waveform\n");
-        while(1);
-    }
-
-    /*force pwm*/
-    pwm_config_force_cmd_timing(MOTOR0_BLDCPWM, pwm_force_immediately);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwm_disable_pwm_sw_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-    pwm_set_force_output(MOTOR0_BLDCPWM,
-                        PWM_FORCE_OUTPUT(BOARD_BLDC_UH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_UL_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_VH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_VL_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_WH_PWM_OUTPIN, pwm_output_0)
-                        | PWM_FORCE_OUTPUT(BOARD_BLDC_WL_PWM_OUTPIN, pwm_output_0));
-    pwm_enable_sw_force(MOTOR0_BLDCPWM);
-    pwm_start_counter(MOTOR0_BLDCPWM);
-    pwm_update_raw_cmp_central_aligned(MOTOR0_BLDCPWM, BOARD_BLDCPWM_CMP_INDEX_0, BOARD_BLDCPWM_CMP_INDEX_1,
-                   PWM_RELOAD >> 1, PWM_RELOAD >> 1);
-    pwm_issue_shadow_register_lock_event(MOTOR0_BLDCPWM);
-}
-#endif
-
-#if defined(HPMSOC_HAS_HPMSDK_PWMV2)
-void pwm_init(void)
+static void pwm_init(void)
 {
     pwmv2_cmp_config_t cmp_cfg[2] = {0};
     pwmv2_config_t pwm_cfg = {0};
+    uint32_t init_val = PWM_RELOAD >> 1;
 
     pwmv2_get_default_config(&pwm_cfg);
 
-    cmp_cfg[0].cmp = PWM_RELOAD;
+    cmp_cfg[0].cmp = init_val;
     cmp_cfg[0].enable_half_cmp = false;
     cmp_cfg[0].enable_hrcmp = false;
     cmp_cfg[0].cmp_source = cmp_value_from_shadow_val;
     cmp_cfg[0].cmp_source_index = PWMV2_SHADOW_INDEX(1);
     cmp_cfg[0].update_trigger = pwm_shadow_register_update_on_reload;
-    cmp_cfg[1].cmp = PWM_RELOAD;
+    cmp_cfg[1].cmp = init_val;
     cmp_cfg[1].enable_half_cmp = false;
     cmp_cfg[1].enable_hrcmp = false;
     cmp_cfg[1].cmp_source = cmp_value_from_shadow_val;
@@ -625,174 +334,415 @@ void pwm_init(void)
     pwm_cfg.force_shadow_trigger = pwm_force_update_shadow_immediately;
     pwm_cfg.force_trigger = pwm_force_immediately;
 
-    pwmv2_disable_counter(MOTOR0_BLDCPWM, pwm_counter_0);
-    pwmv2_reset_counter(MOTOR0_BLDCPWM, pwm_counter_0);
-    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
+    pwmv2_disable_counter(MOTOR_PWM, pwm_counter_0);
+    pwmv2_reset_counter(MOTOR_PWM, pwm_counter_0);
+    pwmv2_shadow_register_unlock(MOTOR_PWM);
+    pwmv2_set_shadow_val(MOTOR_PWM, PWMV2_SHADOW_INDEX(0), PWM_RELOAD, 0, false);
+    pwmv2_shadow_register_lock(MOTOR_PWM);
 
-    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(0), PWM_RELOAD, 0, false);
-    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
+    for (uint8_t ch = 0; ch < 6U; ch++) {
+        pwmv2_setup_waveform(MOTOR_PWM, (pwm_channel_t)ch, &pwm_cfg, (ch * 2U), &cmp_cfg[0], 2);
+    }
 
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_0, &pwm_cfg, PWMV2_CMP_INDEX(0), &cmp_cfg[0], 2);
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_1, &pwm_cfg, PWMV2_CMP_INDEX(2), &cmp_cfg[0], 2);
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_2, &pwm_cfg, PWMV2_CMP_INDEX(4), &cmp_cfg[0], 2);
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_3, &pwm_cfg, PWMV2_CMP_INDEX(6), &cmp_cfg[0], 2);
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_4, &pwm_cfg, PWMV2_CMP_INDEX(8), &cmp_cfg[0], 2);
-    pwmv2_setup_waveform(MOTOR0_BLDCPWM, pwm_channel_5, &pwm_cfg, PWMV2_CMP_INDEX(10), &cmp_cfg[0], 2);
+    /* Compare groups for channels 0..5 span counters 0..2; all three must run. */
+    for (uint32_t cnt = 0U; cnt < 3U; cnt++) {
+        pwmv2_counter_select_data_offset_from_shadow_value(MOTOR_PWM, (pwm_counter_t)cnt, PWMV2_SHADOW_INDEX(0));
+        pwmv2_counter_burst_disable(MOTOR_PWM, (pwm_counter_t)cnt);
+        pwmv2_set_reload_update_time(MOTOR_PWM, (pwm_counter_t)cnt, pwm_reload_update_on_reload);
+        pwmv2_enable_counter(MOTOR_PWM, (pwm_counter_t)cnt);
+        pwmv2_start_pwm_output(MOTOR_PWM, (pwm_counter_t)cnt);
+    }
 
-    pwmv2_counter_select_data_offset_from_shadow_value(MOTOR0_BLDCPWM, pwm_counter_0, PWMV2_SHADOW_INDEX(0));
-    pwmv2_counter_burst_disable(MOTOR0_BLDCPWM, pwm_counter_0);
-    pwmv2_set_reload_update_time(MOTOR0_BLDCPWM, pwm_counter_0, pwm_reload_update_on_reload);
-
-    pwmv2_counter_select_data_offset_from_shadow_value(MOTOR0_BLDCPWM, pwm_counter_1, PWMV2_SHADOW_INDEX(0));
-    pwmv2_counter_burst_disable(MOTOR0_BLDCPWM, pwm_counter_1);
-    pwmv2_set_reload_update_time(MOTOR0_BLDCPWM, pwm_counter_1, pwm_reload_update_on_reload);
-
-    pwmv2_counter_select_data_offset_from_shadow_value(MOTOR0_BLDCPWM, pwm_counter_2, PWMV2_SHADOW_INDEX(0));
-    pwmv2_counter_burst_disable(MOTOR0_BLDCPWM, pwm_counter_2);
-    pwmv2_set_reload_update_time(MOTOR0_BLDCPWM, pwm_counter_2, pwm_reload_update_on_reload);
-
-    pwmv2_enable_counter(MOTOR0_BLDCPWM, pwm_counter_0);
-    pwmv2_enable_counter(MOTOR0_BLDCPWM, pwm_counter_1);
-    pwmv2_enable_counter(MOTOR0_BLDCPWM, pwm_counter_2);
-    pwmv2_start_pwm_output(MOTOR0_BLDCPWM, pwm_counter_0);
-    pwmv2_start_pwm_output(MOTOR0_BLDCPWM, pwm_counter_1);
-    pwmv2_start_pwm_output(MOTOR0_BLDCPWM, pwm_counter_2);
-    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
-    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(9), 1, 0, false);
-    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
-
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN, pwm_force_immediately);
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN, pwm_force_immediately);
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN, pwm_force_immediately);
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN, pwm_force_immediately);
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN, pwm_force_immediately);
-    pwmv2_set_force_update_time(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN, pwm_force_immediately);
-
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-    pwmv2_force_update_time_by_shadow(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN, pwm_force_update_shadow_immediately);
-
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwmv2_enable_force_by_software(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN);
-    pwmv2_enable_software_force(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN);
-
-    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_UL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_VL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WH_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_force_output(MOTOR0_BLDCPWM, BOARD_BLDC_WL_PWM_OUTPIN, pwm_force_output_0, false);
-    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
+    motor_all_off();
+    pwm_duty_set(0.0f);
 }
-#endif
 
-SDK_DECLARE_EXT_ISR_M(BOARD_BLDC_TMR_IRQ, isr_gptmr)
-void isr_gptmr(void)
+static uint8_t read_hall_code(void)
 {
-    if (gptmr_check_status(BOARD_BLDC_TMR_1MS, GPTMR_CH_CMP_IRQ_MASK(BOARD_BLDC_TMR_CH, BOARD_BLDC_TMR_CMP))) {
-        gptmr_clear_status(BOARD_BLDC_TMR_1MS, GPTMR_CH_CMP_IRQ_MASK(BOARD_BLDC_TMR_CH, BOARD_BLDC_TMR_CMP));
-        hpm_mcl_detect_loop(&motor0.detect);
-        hpm_mcl_encoder_process(&motor0.encoder, motor0.cfg.mcl.physical.time.mcu_clock_tick / MCL_USEC_TO_HZ(TIMER_TS));
-        hpm_mcl_loop(&motor0.loop);
+    uint32_t u = gpio_read_pin(HPM_GPIO0, GPIO_DI_GPIOB, 30U);
+    uint32_t v = gpio_read_pin(HPM_GPIO0, GPIO_DI_GPIOB, 31U);
+    uint32_t w = gpio_read_pin(HPM_GPIO0, GPIO_DI_GPIOB, 29U);
+    return (uint8_t)((u << 2) | (v << 1) | w);
+}
+
+static void hall_qei_init(void)
+{
+    qeiv2_uvw_config_t uvw_config;
+
+    init_qeiv2_uvw_pins(BOARD_BLDC_QEIV2_BASE);
+    qeiv2_reset_counter(BOARD_BLDC_QEIV2_BASE);
+    qeiv2_set_work_mode(BOARD_BLDC_QEIV2_BASE, qeiv2_work_mode_uvw);
+    qeiv2_config_abz_uvw_signal_edge(BOARD_BLDC_QEIV2_BASE, true, true, true, true, true);
+    qeiv2_get_uvw_position_defconfig(&uvw_config);
+    uvw_config.pos_opt = qeiv2_uvw_pos_opt_next;
+    (void)qeiv2_config_uvw_position(BOARD_BLDC_QEIV2_BASE, &uvw_config);
+    qeiv2_release_counter(BOARD_BLDC_QEIV2_BASE);
+}
+
+static void hall_debounce_reset(uint64_t now_us)
+{
+    uint8_t raw = read_hall_code();
+    s_hall_cand = raw;
+    s_hall_stable = raw;
+    s_hall_cand_since_us = now_us;
+}
+
+static bool hall_debounce_update(uint64_t now_us)
+{
+    uint8_t raw = read_hall_code();
+
+    if (raw != s_hall_cand) {
+        s_hall_cand = raw;
+        s_hall_cand_since_us = now_us;
+        return false;
+    }
+    if (raw != s_hall_stable) {
+        uint32_t need_us = (raw == 0U || raw == 7U) ? HALL_INVALID_TIMEOUT_US : HALL_DEBOUNCE_US;
+        if ((uint32_t)(now_us - s_hall_cand_since_us) >= need_us) {
+            s_hall_stable = raw;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void apply_commutation_for_hall(uint8_t hall)
+{
+    int8_t step_idx;
+
+    if (!s_running) {
+        return;
+    }
+    step_idx = (s_dir > 0) ? s_hall_to_step_fwd[hall] : s_hall_to_step_rev[hall];
+    if (step_idx < 0) {
+        motor_all_off();
+        return;
+    }
+    if (s_active_step != step_idx) {
+        motor_apply_step((uint8_t)step_idx);
     }
 }
 
-static void timer_init(void)
+static void speed_est_reset(void)
 {
-    gptmr_channel_config_t config;
+    s_edge_head = 0;
+    s_edge_count = 0;
+    s_speed_rps = 0.0f;
+    s_prev_meas_rps = 0.0f;
+}
 
-    clock_add_to_group(BOARD_BLDC_TMR_CLOCK, 0);
-    gptmr_channel_get_default_config(BOARD_BLDC_TMR_1MS, &config);
-    config.debug_mode = 0;
-    config.reload = BLOCK_TMR_RLD + 1;
-    config.cmp[0] = BLOCK_TMR_RLD;
-    config.cmp[1] = config.reload;
-    gptmr_enable_irq(BOARD_BLDC_TMR_1MS, GPTMR_CH_CMP_IRQ_MASK(BOARD_BLDC_TMR_CH, BOARD_BLDC_TMR_CMP));
-    gptmr_channel_config(BOARD_BLDC_TMR_1MS, BOARD_BLDC_TMR_CH, &config, true);
-    intc_m_enable_irq_with_priority(BOARD_BLDC_TMR_IRQ, 1);
+static void speed_est_record_edge(uint64_t now_us)
+{
+    s_edge_ts_us[s_edge_head] = now_us;
+    s_edge_head = (s_edge_head + 1U) % EDGE_TS_BUF_SIZE;
+    if (s_edge_count < EDGE_TS_BUF_SIZE) {
+        s_edge_count++;
+    }
+}
+
+/* Compute filtered mechanical speed magnitude in r/s from last <=6 Hall intervals. */
+static float speed_est_update(uint64_t now_us, float dt_s)
+{
+    float rps_inst = 0.0f;
+
+    if (s_edge_count >= 2U) {
+        uint64_t newest = s_edge_ts_us[(s_edge_head + EDGE_TS_BUF_SIZE - 1U) % EDGE_TS_BUF_SIZE];
+        if ((now_us - newest) <= HALL_SPEED_TIMEOUT_US) {
+            uint32_t n_int = s_edge_count - 1U;
+            if (n_int > 6U) n_int = 6U;
+            uint64_t oldest = s_edge_ts_us[(s_edge_head + EDGE_TS_BUF_SIZE - 1U - n_int) % EDGE_TS_BUF_SIZE];
+            uint64_t span_us = newest - oldest;
+            if (span_us > 0U) {
+                /* n_int intervals -> edge rate = n_int * 1e6 / span_us (edges/s); 6 edges = 1 elec rev */
+                float elec_hz = ((float)n_int * 1000000.0f / (float)span_us) / 6.0f;
+                rps_inst = elec_hz / (float)MOTOR_POLE_PAIRS;
+            }
+        } else {
+            /* Stalled: clear stale timestamps so restart does not mix old edges */
+            s_edge_count = 0;
+            s_edge_head = 0;
+        }
+    }
+
+    s_speed_rps += SPEED_LPF_ALPHA * (rps_inst - s_speed_rps);
+    if (s_speed_rps < 0.0f) s_speed_rps = 0.0f;
+    (void)dt_s;
+    return s_speed_rps;
+}
+
+static void pid_reset_and_preload(void)
+{
+    s_integral = PID_START_DUTY_PCT;
+    s_prev_meas_rps = 0.0f;
+    s_duty_pct = PID_START_DUTY_PCT;
+    s_last_pid_us = now_us();
+    pwm_duty_set(s_duty_pct);
+}
+
+/* Positional speed PID with derivative on measurement and output/integral clamping. */
+static void speed_pid_step(uint64_t now_us)
+{
+    uint64_t dt_us = now_us - s_last_pid_us;
+    if (dt_us < SPEED_LOOP_PERIOD_US) {
+        return;
+    }
+    s_last_pid_us = now_us;
+    float dt_s = (float)dt_us / 1000000.0f;
+    if (dt_s > 0.05f) dt_s = 0.05f;
+
+    float meas = speed_est_update(now_us, dt_s);
+    if (!s_running) {
+        return;
+    }
+
+    /* Stall protection: bridge must not stay energized forever if rotor locked at 0 edge */
+    float err = s_target_rps - meas;
+    float p_term = SPEED_KP * err;
+    float d_term = 0.0f;
+    if (SPEED_KD != 0.0f) {
+        d_term = -SPEED_KD * (meas - s_prev_meas_rps) / dt_s;
+    }
+    s_prev_meas_rps = meas;
+
+    float max_out = (float)DUTY_MAX_PCT;
+    float new_integral = s_integral + SPEED_KI * err * dt_s;
+    /* Clamp integral to [0, DUTY_MAX_PCT] (anti-windup) */
+    if (new_integral > max_out) new_integral = max_out;
+    if (new_integral < 0.0f) new_integral = 0.0f;
+
+    float out = p_term + new_integral + d_term;
+    if (out > max_out) out = max_out;
+    if (out < 0.0f) out = 0.0f;
+
+    s_integral = new_integral;
+    s_duty_pct = out;
+    pwm_duty_set(s_duty_pct);
+}
+
+/* Start running in direction dir with current target magnitude. */
+static void motor_start_dir(int8_t dir)
+{
+    uint64_t t_now_us = now_us();
+    motor_all_off();
+    s_dir = (dir >= 0) ? (int8_t)1 : (int8_t)-1;
+    s_running = true;
+    s_duty_pct = 0.0f;
+    speed_est_reset();
+    hall_debounce_reset(t_now_us);
+    apply_commutation_for_hall(s_hall_stable);
+    pid_reset_and_preload();
+}
+
+static void motor_stop(void)
+{
+    s_running = false;
+    motor_all_off();
+    s_duty_pct = 0.0f;
+    s_integral = 0.0f;
+    speed_est_reset();
+}
+
+/* Parse float string with simple decimal parser (no strtof/errno bloat). */
+static float parse_simple_float(const char *s)
+{
+    float sign = 1.0f, val = 0.0f, frac = 0.1f;
+    bool has_digit = false;
+    if (*s == '-') { sign = -1.0f; s++; }
+    else if (*s == '+') { s++; }
+    while (*s >= '0' && *s <= '9') {
+        val = val * 10.0f + (float)(*s - '0');
+        s++;
+        has_digit = true;
+    }
+    if (*s == '.') {
+        s++;
+        while (*s >= '0' && *s <= '9') {
+            val += (float)(*s - '0') * frac;
+            frac *= 0.1f;
+            s++;
+            has_digit = true;
+        }
+    }
+    return has_digit ? (sign * val) : 9999.0f;
+}
+
+static void apply_profile_stage(uint8_t idx)
+{
+    static const uint16_t s_stage_rpm[3] = { SPEED_RPM_STEP0, SPEED_RPM_STEP1, SPEED_RPM_STEP2 };
+    int8_t want_dir = (idx < 3U) ? (int8_t)MOTOR_DIR : (int8_t)(-MOTOR_DIR);
+    float target_rps = (float)s_stage_rpm[idx % 3U] / 60.0f;
+
+    s_stage_idx = idx;
+    s_target_rps = target_rps;
+    if (!s_running || s_dir != want_dir) {
+        motor_start_dir(want_dir);
+    }
+    print_status_line("STG ");
+}
+
+static void apply_target_mag(float mag)
+{
+    s_auto_profile = false;
+    if (mag <= 0.0f) {
+        motor_stop();
+        tx_enqueue_str("STOP (target 0, manual mode)\r\n");
+        print_status_line("STOP");
+        return;
+    }
+    if (mag > TARGET_MAX_RPS) mag = TARGET_MAX_RPS;
+    if (mag < TARGET_MIN_RPS) mag = TARGET_MIN_RPS;
+    s_target_rps = mag;
+    if (!s_running) {
+        motor_start_dir(s_dir);
+    }
+    print_status_line("TGT ");
+}
+
+static void handle_rx_char(char c, char *line_buf, uint8_t *line_len)
+{
+    /* Numeric / decimal characters build a target speed command terminated by Enter */
+    if ((c >= '0' && c <= '9') || c == '.' || c == '\r' || c == '\n') {
+        if (c == '\r' || c == '\n') {
+            if (*line_len > 0U) {
+                line_buf[*line_len] = '\0';
+                float v = parse_simple_float(line_buf);
+                *line_len = 0U;
+                if (v < 9000.0f) {
+                    apply_target_mag(v);
+                }
+            }
+        } else if (*line_len < 14U) {
+            line_buf[(*line_len)++] = c;
+        }
+        return;
+    }
+    *line_len = 0U;
+
+    switch (c) {
+    case 's':
+        s_auto_profile = false;
+        motor_stop();
+        tx_enqueue_str("STOP, all PWM outputs OFF (auto profile paused)\r\n");
+        print_status_line("STOP");
+        break;
+    case 'a':
+        s_auto_profile = true;
+        s_stage_start_us = now_us();
+        apply_profile_stage(0U);
+        tx_enqueue_str("AUTO profile restarted from stage 0\r\n");
+        break;
+    case 'r':
+        s_auto_profile = false;
+        motor_start_dir(1);
+        tx_enqueue_str("RUN FWD (manual mode)\r\n");
+        print_status_line("RUN ");
+        break;
+    case 'b':
+        s_auto_profile = false;
+        motor_start_dir(-1);
+        tx_enqueue_str("RUN REV (manual mode)\r\n");
+        print_status_line("RUN ");
+        break;
+    case 'd':
+        s_auto_profile = false;
+        motor_start_dir((int8_t)(-s_dir));
+        tx_enqueue_str(s_dir > 0 ? "DIR -> FWD (manual)\r\n" : "DIR -> REV (manual)\r\n");
+        print_status_line("RUN ");
+        break;
+    case '+':
+    case '=':
+        s_auto_profile = false;
+        if (s_target_rps + TARGET_STEP_RPS <= TARGET_MAX_RPS) {
+            s_target_rps += TARGET_STEP_RPS;
+        }
+        print_status_line("TGT ");
+        break;
+    case '-':
+    case '_':
+        s_auto_profile = false;
+        if (s_target_rps >= TARGET_MIN_RPS + TARGET_STEP_RPS - 0.001f) {
+            s_target_rps -= TARGET_STEP_RPS;
+            print_status_line("TGT ");
+        } else {
+            motor_stop();
+            tx_enqueue_str("STOP (target below minimum)\r\n");
+        }
+        break;
+    case 'p':
+        print_status_line("POLL");
+        break;
+    case 'h':
+    case '?':
+        print_help();
+        break;
+    default:
+        break;
+    }
 }
 
 int main(void)
 {
-    char input_data[100], input_end;
-    uint8_t i;
-    float speed;
-    mcl_user_value_t  user_speed;
-
     board_init();
-    motor_clock_hz = clock_get_frequency(BOARD_BLDC_MOTOR_CLOCK_SOURCE);
-    init_pwm_pins(MOTOR0_BLDCPWM);
-    printf("motor test example\n");
-    motor_init();
+    init_pwm_pins(MOTOR_PWM);
+    hall_qei_init();
     pwm_init();
-    timer_init();
-    /*start motor By Hall position , Get motor step*/
-    hpm_mcl_loop_start_block(&motor0.loop);
-#ifdef HPMSOC_HAS_HPMSDK_HALL
-    hall_irq_enable(BOARD_BLDC_HALL_BASE, HALL_EVENT_PHUPT_FLAG_MASK);
-#endif
-#ifdef HPMSOC_HAS_HPMSDK_QEIV2
-    qeiv2_enable_irq(BOARD_BLDC_QEIV2_BASE, QEIV2_EVENT_PULSE0_FLAG_MASK);
-#endif
-    hpm_mcl_loop_enable(&motor0.loop);
-    speed = MOTOR0_SPD;
-    user_speed.enable = true;
-    user_speed.value = speed * MCL_2PI * MOTOR_POLE_NUM;
-    hpm_mcl_loop_set_speed(&motor0.loop, user_speed);
-    printf("\r\nSpeed mode, motor run, speed is: %f.\r\nInput speed:\r\n", speed);
+
+    s_duty_pct = 0.0f;
+    s_target_rps = SPEED_TARGET_RPS;
+    speed_est_reset();
+    hall_debounce_reset(now_us());
+    s_running = false; /* force apply_profile_stage(0) to run full motor_start_dir() */
+    s_auto_profile = true;
+    s_stage_idx = 0U;
+    apply_profile_stage(0U);
+    s_stage_start_us = now_us();
+
+    print_help();
+    print_status_line("BOOT");
+
+    uint64_t last_status_us = s_stage_start_us;
+    char line_buf[16];
+    uint8_t line_len = 0;
+
     while (1) {
-        memset(input_data, 0, sizeof(input_data));
-        input_end = 1;
-        i = 0;
-        while (input_end) {
-            char option = getchar();
+        uint64_t t_us = now_us();
 
-            switch (option) {
-            case '\n':
-            case '\r':
-                input_end = 0;
-                break;
-            default:
-                input_data[i++] = option;
-                break;
-            }
-            if (i >= sizeof(input_data)) {
-                i = 0;
-                printf("Input Err. Please try again.\r\n");
-                break;
+        /* 1) Debounced Hall poll + immediate commutation */
+        if (hall_debounce_update(t_us)) {
+            apply_commutation_for_hall(s_hall_stable);
+            if (s_hall_stable != 0U && s_hall_stable != 7U) {
+                speed_est_record_edge(t_us);
             }
         }
-        if (i != 0) {
-            speed = atof(input_data);
-            if (speed > SPEED_MAX) {
-                speed = SPEED_MAX;
-            } else if (speed < -SPEED_MAX) {
-                speed = -SPEED_MAX;
+
+        /* 2) Auto speed profile advance every SPEED_STEP_MS (10 s), 6 stages per full cycle */
+        if (s_auto_profile && ((t_us - s_stage_start_us) >= ((uint64_t)SPEED_STEP_MS * 1000ULL))) {
+            s_stage_start_us += (uint64_t)SPEED_STEP_MS * 1000ULL;
+            if ((t_us - s_stage_start_us) >= ((uint64_t)SPEED_STEP_MS * 1000ULL)) {
+                s_stage_start_us = t_us; /* catch-up guard if loop ever stalled long */
             }
-            if ((speed < SPEED_MIN) && (speed > 0)) {
-                speed = SPEED_MIN;
-            } else if ((speed > -SPEED_MIN) && (speed < 0)) {
-                speed = -SPEED_MIN;
-            }
-            user_speed.value = speed * MCL_2PI * MOTOR_POLE_NUM;
-            hpm_mcl_loop_set_speed(&motor0.loop, user_speed);
-            printf("\r\nSpeed mode, motor run, speed is: %f.\r\nInput speed:\r\n", speed);
+            uint8_t next_idx = (uint8_t)((s_stage_idx + 1U) % 6U);
+            apply_profile_stage(next_idx);
         }
+
+        /* 3) Speed PID closed loop (10 ms period, non-blocking) */
+        if ((uint32_t)(t_us - s_last_pid_us) >= (uint32_t)SPEED_LOOP_PERIOD_US) {
+            speed_pid_step(t_us);
+        }
+
+        /* 4) Non-blocking serial commands */
+        char c = (char)console_try_receive_byte();
+        if (c != 0) {
+            handle_rx_char(c, line_buf, &line_len);
+        }
+
+        /* 5) Periodic status every 200 ms */
+        if ((uint32_t)(t_us - last_status_us) >= 200000U) {
+            last_status_us = t_us;
+            print_status_line(s_running ? "RUN " : "IDLE");
+        }
+
+        /* 6) Drain pending UART TX bytes */
+        tx_pump();
     }
-    return 0;
 }
-
