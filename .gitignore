@@ -66,3 +66,11 @@ Thumbs.db
 !hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.json
 !hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/iar_embedded_workbench/
 !hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/iar_embedded_workbench/*
+
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/segger_embedded_studio/
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emProject
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emSession
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.json
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/iar_embedded_workbench/
+!hpm_sdk/samples/motor_ctrl/bldc_open_loop/hpm5e31mc_flash_xip_release/iar_embedded_workbench/*

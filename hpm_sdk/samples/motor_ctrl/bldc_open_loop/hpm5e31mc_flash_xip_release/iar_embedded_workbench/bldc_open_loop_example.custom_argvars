@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<iarUserArgVars>
+<group name="HPM_SDK" active="true">
+<variable>
+<name>HPM_SDK_BASE</name>
+<value>C:/Users/robot/Desktop/HPM5E31IPB_ETHERCAT_FOC/hpm_sdk</value>
+</variable>
+</group>
+</iarUserArgVars>
