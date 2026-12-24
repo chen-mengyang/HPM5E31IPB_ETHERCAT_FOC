@@ -36,13 +36,10 @@ int main(void)
 
     printf("qeiv2 uvw encoder example\n");
 
-    for (uint32_t i = 0; i < 100; i++) {
+    while (1) {
         pos = qeiv2_get_postion(APP_QEI_BASE);
         printf("pos:%#x\n", pos);
-    }
-
-    while (1) {
-        ;
+        board_delay_ms(20);
     }
     return 0;
 }
