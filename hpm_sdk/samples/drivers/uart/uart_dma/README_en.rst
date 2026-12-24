@@ -87,19 +87,23 @@ Configuration
     - Requires SOC support via `HPM_IP_FEATURE_UART_DISABLE_DMA_TIMEOUT` in hpm_soc_ip_feature.h
     - Default configuration: RX FIFO timeout DMA trigger disabled
 
-Note
-----
+Ring buffer notes
+-----------------
 
-- The input string length should not exceed TEST_BUFF_SIZE defined in the program every time
+- This example requires DMAv2 (infinite loop mode for continuous circular RX).
+- RX uses a 256-byte DMA circular buffer (`RX_DMA_BUF_SIZE`) with no DMA interrupt; the main loop computes the write index from `dma_get_remaining_transfer_size` and moves new bytes into a 1024-byte software RX ring.
+- TX uses a 1024-byte software TX ring; DMA sends contiguous chunks and the terminal-count interrupt advances the read pointer to start the next chunk.
+- When a ring is full, the oldest bytes are overwritten and a drop counter is incremented (non-blocking). Arbitrary-length input is echoed immediately, without waiting for a fixed packet size.
 
 Running the example
 -------------------
 
-When the project runs correctly, manually input the char through the serial port, such as '1234567887654321', and the serial port terminal will receive the following information:
+When the project runs correctly, type any length of data such as 'Hi!' or '1234567887654321' into the serial terminal, and the same data is echoed back immediately:
 
 .. code-block:: console
 
-   UART DMA example
-   UART will send back received characters, echo every 16 bytes
+   UART DMA ring buffer example
+   RX/TX ring: 1024 bytes, DMA circular RX: 256 bytes, echo any length
+   Hi!
    1234567887654321
 

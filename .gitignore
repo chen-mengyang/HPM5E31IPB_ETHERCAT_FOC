@@ -18,6 +18,9 @@ Output/
 CMakeFiles/
 CMakeCache.txt
 build.ninja
+hpm_sdk/samples/**/*_flash_xip*/.ninja_deps
+hpm_sdk/samples/**/*_flash_xip*/.ninja_log
+hpm_sdk/samples/**/*_flash_xip*/lib/
 compile_commands.json
 cmake_install.cmake
 
@@ -46,3 +49,20 @@ Thumbs.db
 *.suo
 .vs/
 .idea/
+
+# 已测试的例程：保留生成的 IDE 工程文件，编译产物仍按上面的规则忽略
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/segger_embedded_studio/
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emProject
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emSession
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.json
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/iar_embedded_workbench/
+!hpm_sdk/samples/drivers/uart/uart_dma/hpm5e31mc_flash_xip_release/iar_embedded_workbench/*
+
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/segger_embedded_studio/
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emProject
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.emSession
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/segger_embedded_studio/*.json
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/iar_embedded_workbench/
+!hpm_sdk/samples/drivers/qeiv2/uvw/hpm5e31mc_flash_xip_release/iar_embedded_workbench/*

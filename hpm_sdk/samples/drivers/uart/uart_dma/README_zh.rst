@@ -86,19 +86,23 @@ UART使用DMA进行数据接收和发送
 
 
 
-注意
-------
+环形缓冲说明
+------------
 
-- 通过串口单次输入的字符串长度不应该超过程序中定义的TEST_BUFF_SIZE
+- 本例程要求 DMAv2（使用无限循环模式实现连续环形接收）。
+- RX 使用 256 字节 DMA 循环缓冲（`RX_DMA_BUF_SIZE`），不产生 DMA 中断，主循环通过 `dma_get_remaining_transfer_size` 计算写入位置并搬入 1024 字节软件 RX 环形缓冲。
+- TX 使用 1024 字节软件 TX 环形缓冲，由 DMA 按连续段分批发送，发送完成中断推进读指针并启动下一批。
+- 缓冲满时覆盖最旧数据并累计丢弃计数，不阻塞；支持任意长度即时回显，不再需要凑满固定字节数。
 
 运行现象
 ------------
 
-当工程正确运行后，通过串口手动输入字符串，如 '1234567887654321'，则串口终端会收到如下信息：：
+当工程正确运行后，通过串口输入任意长度字符串，如 'Hi!' 或 '1234567887654321'，串口终端会立即回显相同内容：：
 
 .. code-block:: console
 
-   UART DMA example
-   UART will send back received characters, echo every 16 bytes
+   UART DMA ring buffer example
+   RX/TX ring: 1024 bytes, DMA circular RX: 256 bytes, echo any length
+   Hi!
    1234567887654321
 
