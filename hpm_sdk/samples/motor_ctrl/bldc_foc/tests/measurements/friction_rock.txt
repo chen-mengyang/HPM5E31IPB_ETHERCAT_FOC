@@ -1,0 +1,5 @@
+RUN m=4 pos=-5 peak=17 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/-1 iq=0/1 p_cmd_mW=0
+RUN m=4 pos=-4 peak=48 err=0 mt=0 fault=0 x=0/1 rpm10=-1/0 id=0/11 iq=-11/-12 p_cmd_mW=0
+RUN m=4 pos=-5 peak=90 err=0 mt=0 fault=0 x=3/0 rpm10=15/0 id=0/0 iq=90/79 p_cmd_mW=8
+RUN m=4 pos=-3 peak=645 err=0 mt=0 fault=0 x=70/2 rpm10=138/0 id=0/-5 iq=600/608 p_cmd_mW=386
+OFF m=4 pos=-4 peak=648 err=0 mt=0 fault=6 x=182/2 rpm10=150/0 id=0/-2 iq=600/454 p_cmd_mW=0

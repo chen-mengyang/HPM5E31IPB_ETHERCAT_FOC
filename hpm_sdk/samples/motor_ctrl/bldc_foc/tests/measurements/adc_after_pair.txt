@@ -1,0 +1,27 @@
+ADC u=3 v=2 w=2 bus=2 mid=2027/2037/2082/2062 ntc=2333 vb_mv=23930 miss=0 ctr=566 quiet=20000 still=1000
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+RAW16 u=32523 v=32690 w=33339 bus=33028 vb=29699 ntc=37316 ok=1004332 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+RAW16 u=32574 v=32711 w=33381 bus=33049 vb=29666 ntc=37300 ok=1012821 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+ADC u=8 v=6 w=3 bus=3 mid=2027/2037/2082/2062 ntc=2330 vb_mv=23892 miss=0 ctr=560 quiet=20000 still=1000
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+RAW16 u=32520 v=32681 w=33347 bus=33020 vb=29711 ntc=37332 ok=1030455 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6
+OFF pos=1 peak=169 err=0 mt=0 fault=0 step=13 ref=0 id=0 iq=0 u=0 v=0 vd_mv=1 vq_mv=9 w=17 bus_sample=6

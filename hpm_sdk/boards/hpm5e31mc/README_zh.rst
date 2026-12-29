@@ -152,7 +152,7 @@ PWM 测量输入      PC16         CN5-5 → R103 1K，仅作 GPIO 输入
 ``samples/drivers/uart/uart_tamagawa`` UART0 + PA02 硬件 DE，2.5Mbps
 ``samples/ethercat/ecat_io``          ESC0 双口 + flash 模拟 EEPROM
 ``samples/ethercat/ecat_cia402``      ESC0 + board_motor_control（PWM0/ADC/QEI1）
-``samples/motor_ctrl/bldc_foc``       PWM0 + ADC + QEI1（软件 FOC 路径）
+``samples/motor_ctrl/bldc_foc``       PWM0 + ADC + SPI1 MT6816（默认开环）
 ====================================  =====================================
 
 已知限制与待确认项
@@ -196,8 +196,8 @@ PWM 测量输入      PC16         CN5-5 → R103 1K，仅作 GPIO 输入
 
 6. **HPM5E31 无 VSC / CLC**
 
-   ``samples/motor_ctrl/bldc_foc`` 与 ``ecat_cia402`` 的硬件 FOC 加速路径依赖
-   ``BOARD_VSC`` / ``BOARD_CLC``，本芯片不具备，只能走软件 FOC。
+   ``samples/motor_ctrl/bldc_foc`` 使用软件 FOC。``ecat_cia402`` 的硬件
+   FOC 加速路径依赖 ``BOARD_VSC`` / ``BOARD_CLC``，本板也需选择软件 FOC。
 
 7. **未提供 ``tool_config.hpmpc``**
 
@@ -207,12 +207,9 @@ PWM 测量输入      PC16         CN5-5 → R103 1K，仅作 GPIO 输入
 
 8. **bldc_foc 等启用 FPU 的样例需要显式 ISA 后缀**
 
-   ``samples/motor_ctrl/bldc_foc/CMakeLists.txt`` 会强制设置
-   ``RV_ARCH = rv32imafc``，覆盖命令行的 ``-DRV_ARCH``，在 GCC 13 工具链下
-   会报 ``unrecognized opcode fence.i, extension 'zifencei' required``。
-   这是 SDK 样例侧的设置，与板卡 BSP 无关（本目录的 ``clock.c`` /
-   ``pinmux.c`` / ``board.c`` 均已正常编译）。把该行临时改为
-   ``rv32imafc_zicsr_zifencei`` 后已验证可完整构建出 ``demo.elf``。
+   ``samples/motor_ctrl/bldc_foc/CMakeLists.txt`` 设置基础架构 ``rv32imafc``。
+   当前 SDK 的 ``cmake/toolchain.cmake`` 会探测并补充所需的 ISA 扩展。
+   使用随附的 GCC 13.2.0 已验证 Debug 和 Release 均可直接构建。
 
 资料来源
 --------

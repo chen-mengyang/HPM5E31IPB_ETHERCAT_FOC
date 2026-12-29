@@ -1,6 +1,6 @@
 dependency:
   - board_motor_control
-  - qei || qeiv2
+  - spi
 
 excluded_targets:
   - flash_sdram_xip_release

@@ -1,0 +1,27 @@
+ADC u=2 v=2 w=1 bus=1 mid=2031/2041/2082/2062 ntc=2335 vb_mv=23892 miss=0 ctr=552 quiet=7446 still=872
+OFF tick=18000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=552 mv=0
+OFF tick=20000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=2 ctr=564 mv=0
+OFF tick=22000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=2 ctr=552 mv=0
+OFF tick=24000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-2 ctr=568 mv=0
+OFF tick=26000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=553 mv=0
+RAW16 u=32540 v=32693 w=33328 bus=33006 vb=29571 ntc=37299 ok=26430 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF tick=28000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-2 ctr=555 mv=0
+OFF tick=30000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=1 ctr=553 mv=0
+OFF tick=32000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=552 mv=0
+OFF tick=34000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-3 ctr=567 mv=0
+RAW16 u=32560 v=32698 w=33327 bus=33007 vb=29567 ntc=37295 ok=35410 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF tick=36000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=4 ctr=552 mv=0
+OFF tick=38000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=0 ctr=554 mv=0
+OFF tick=40000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=552 mv=0
+OFF tick=42000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=2 ctr=563 mv=0
+OFF tick=44000 raw=
+ADC u=4 v=4 w=1 bus=1 mid=2031/2041/2082/2062 ntc=2337 vb_mv=23905 miss=0 ctr=553 quiet=20000 still=1000
+OFF tick=46000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=0 ctr=552 mv=0
+OFF tick=48000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=552 mv=0
+OFF tick=50000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=1 ctr=562 mv=0
+OFF tick=52000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-1 ctr=552 mv=0
+RAW16 u=32515 v=32676 w=33375 bus=33047 vb=29673 ntc=37381 ok=53056 late=0 tag=0 conflict=0 gap=0 sub=0
+OFF tick=54000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=0 ctr=554 mv=0
+OFF tick=56000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-2 ctr=566 mv=0
+OFF tick=58000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=-2 ctr=568 mv=0
+OFF tick=60000 raw=9BD5 cnt=9967 deg=219.00 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2031/2041 peak=0 ibus=0 ctr=558 mv=0

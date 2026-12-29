@@ -1,0 +1,10 @@
+ADC u=2 v=1 w=0 bus=0 mid=2033/2043/2083/2063 ntc=2309 vb_mv=23814 miss=0 ctr=564 quiet=20000 still=1000
+OFF tick=38006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=1 ctr=548 mv=0
+OFF tick=40006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=0 ctr=554 mv=0
+OFF tick=42006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=-3 ctr=549 mv=0
+OFF tick=44006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=-1 ctr=548 mv=0
+SWING BLOCKED iq_mA=2000 need=1986 room=2012 fold=550 sustained=650 trip=1300 verified=0
+OFF tick=46006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=0 ctr=561 mv=0
+OFF tick=48006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=1 ctr=553 mv=0
+OFF tick=50006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=1 ctr=549 mv=0
+OFF tick=52006 raw=6341 cnt=6347 deg=139.46 pos=0 rpm=0 cmd10=0 err=0 mt=0 fault=0 mid=2033/2043 peak=0 ibus=0 ctr=559 mv=0

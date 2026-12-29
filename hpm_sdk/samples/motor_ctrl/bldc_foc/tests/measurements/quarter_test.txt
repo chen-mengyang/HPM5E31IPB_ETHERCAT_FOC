@@ -1,0 +1,9 @@
+RUN m=4 pos=0 peak=22 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/9 iq=0/0 p_cmd_mW=0
+RUN m=4 pos=0 peak=23 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/-3 iq=0/1 p_cmd_mW=0
+RUN m=4 pos=0 peak=23 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/17 iq=0/0 p_cmd_mW=0
+RUN m=4 pos=0 peak=27 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/-5 iq=0/0 p_cmd_mW=0
+RUN m=4 pos=0 peak=27 err=0 mt=0 fault=0 x=0/0 rpm10=0/0 id=0/3 iq=0/-3 p_cmd_mW=0
+RUN m=4 pos=26 peak=257 err=0 mt=0 fault=0 x=36/26 rpm10=51/31 id=0/2 iq=177/151 p_cmd_mW=68
+RUN m=4 pos=66 peak=488 err=0 mt=0 fault=0 x=204/66 rpm10=292/-3 id=0/4 iq=500/495 p_cmd_mW=296
+RUN m=4 pos=67 peak=488 err=0 mt=0 fault=0 x=487/67 rpm10=300/0 id=0/-6 iq=500/502 p_cmd_mW=295
+OFF m=4 pos=-16 peak=488 err=0 mt=0 fault=6 x=705/67 rpm10=300/0 id=0/-1 iq=500/499 p_cmd_mW=0

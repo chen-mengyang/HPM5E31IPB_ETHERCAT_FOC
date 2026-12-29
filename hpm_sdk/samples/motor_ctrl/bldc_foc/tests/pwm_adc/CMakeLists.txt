@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+cmake_minimum_required(VERSION 3.13)
+set(RV_ABI "ilp32f")
+set(RV_ARCH "rv32imafc")
+find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
+project(pwm_adc_bench)
+sdk_compile_definitions(-DCONFIG_NDEBUG_CONSOLE=1)
+sdk_inc(../../src)
+sdk_app_src(bench.c ../../src/console.c)
+generate_ide_projects()

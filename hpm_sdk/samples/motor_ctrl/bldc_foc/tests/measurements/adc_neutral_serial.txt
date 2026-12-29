@@ -1,0 +1,2 @@
+RUN m=7 pos=0 peak=32 err=0 mt=0 fault=0 x=20/12 rpm10=-32/1 id=0/0 iq=0/0 p_cmd_mW=0
+OFF m=7 pos=0 peak=32 err=0 mt=0 fault=0 x=20/12 rpm10=-32/1 id=0/0 iq=0/0 p_cmd_mW=0

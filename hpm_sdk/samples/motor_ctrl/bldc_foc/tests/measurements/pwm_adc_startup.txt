@@ -1,0 +1,42 @@
+BENCH outputs=OFF pwm=200000000 period=10000 timer=24000000
+ADC0 hz=50000000 sample=20
+ADC1 hz=50000000 sample=20
+RUN single cmp=16 at=4999 n=20000 elapsed=23998800 dt=1200..1200 phase=5217..5219 late=0 stale=0 tag=0 gaps=0 extra=0
+CH single adc=0 slot=0 ch=0 first=80007f18 min=32479 max=32576 sum=650497053 ss=21157331937843
+CH single adc=1 slot=0 ch=10 first=80a07fad min=32648 max=32735 sum=653753844 ss=21369713587550
+RUN foc cmp=20 at=1 n=20000 elapsed=23998153 dt=553..1200 phase=547..549 late=0 stale=0 tag=0 gaps=1 extra=0
+CH foc adc=0 slot=0 ch=0 first=80007f09 min=32488 max=32584 sum=650668177 ss=21168460609061
+CH foc adc=0 slot=1 ch=13 first=a0d0822b min=33290 max=33374 sum=666690570 ss=22223823171480
+CH foc adc=0 slot=2 ch=2 first=c0207409 min=29605 max=29724 sum=593175931 ss=17592892915743
+CH foc adc=1 slot=0 ch=10 first=80a07fb3 min=32647 max=32739 sum=653752031 ss=21369591510351
+CH foc adc=1 slot=1 ch=15 first=a0f080e8 min=32966 max=33045 sum=660164355 ss=21790854839451
+CH foc adc=1 slot=2 ch=14 first=c0e09169 min=37137 max=37233 sum=743749030 ss=27658135930316
+RUN middle cmp=20 at=4999 n=20000 elapsed=23998800 dt=1199..1201 phase=5545..5547 late=0 stale=0 tag=0 gaps=0 extra=0
+CH middle adc=0 slot=0 ch=0 first=80007f1e min=32491 max=32578 sum=650642132 ss=21166764719226
+CH middle adc=0 slot=1 ch=13 first=a0d08215 min=33279 max=33365 sum=666417129 ss=22205596433945
+CH middle adc=0 slot=2 ch=2 first=c02073c0 min=29592 max=29706 sum=592818356 ss=17571688142356
+CH middle adc=1 slot=0 ch=10 first=80a07fb6 min=32651 max=32733 sum=653740195 ss=21368816483669
+CH middle adc=1 slot=1 ch=15 first=a0f080ce min=32954 max=33034 sum=659857698 ss=21770615109902
+CH middle adc=1 slot=2 ch=14 first=c0e09137 min=37129 max=37225 sum=743500491 ss=27639653271811
+RUN swap cmp=20 at=1 n=20000 elapsed=23998104 dt=504..1200 phase=547..549 late=0 stale=0 tag=0 gaps=1 extra=0
+CH swap adc=0 slot=0 ch=10 first=80a07fa3 min=32642 max=32729 sum=653498780 ss=21353039094106
+CH swap adc=0 slot=1 ch=15 first=a0f080f7 min=32969 max=33053 sum=660375358 ss=21804784041182
+CH swap adc=0 slot=2 ch=14 first=c0e0916c min=37122 max=37230 sum=743683562 ss=27653265187212
+CH swap adc=1 slot=0 ch=0 first=80007eff min=32479 max=32588 sum=650408424 ss=21151563571790
+CH swap adc=1 slot=1 ch=13 first=a0d0823b min=33299 max=33378 sum=666934231 ss=22240067246127
+CH swap adc=1 slot=2 ch=2 first=c02073fd min=29593 max=29709 sum=593069257 ss=17586562515375
+RUN pairI cmp=16 at=4999 n=20000 elapsed=23998800 dt=1200..1200 phase=5545..5547 late=0 stale=0 tag=0 gaps=0 extra=0
+CH pairI adc=0 slot=0 ch=0 first=80007f16 min=32496 max=32599 sum=650856260 ss=21180704994356
+CH pairI adc=0 slot=1 ch=10 first=a0a07f93 min=32651 max=32728 sum=653733170 ss=21368354792178
+CH pairI adc=0 slot=2 ch=13 first=c0d08256 min=33300 max=33387 sum=666792928 ss=22230648778294
+CH pairI adc=1 slot=0 ch=0 first=80007f13 min=32492 max=32596 sum=650847578 ss=21180139530662
+CH pairI adc=1 slot=1 ch=10 first=a0a07f92 min=32648 max=32727 sum=653711159 ss=21366915974137
+CH pairI adc=1 slot=2 ch=13 first=c0d08252 min=33298 max=33388 sum=666795770 ss=22230837908626
+RUN pairB cmp=16 at=4999 n=20000 elapsed=23998704 dt=1104..1200 phase=5545..5547 late=0 stale=0 tag=0 gaps=0 extra=0
+CH pairB adc=0 slot=0 ch=15 first=80f080ea min=32986 max=33061 sum=660578036 ss=21818171068430
+CH pairB adc=0 slot=1 ch=2 first=a02073d1 min=29604 max=29735 sum=593352777 ss=17603385237489
+CH pairB adc=0 slot=2 ch=14 first=c0e09160 min=37129 max=37232 sum=743394421 ss=27631767333799
+CH pairB adc=1 slot=0 ch=15 first=80f080ea min=32983 max=33063 sum=660580169 ss=21818311697791
+CH pairB adc=1 slot=1 ch=2 first=a02073cf min=29602 max=29734 sum=593341251 ss=17602701060509
+CH pairB adc=1 slot=2 ch=14 first=c0e09160 min=37127 max=37230 sum=743402849 ss=27632393643095
+BENCH END outputs=OFF n=20000

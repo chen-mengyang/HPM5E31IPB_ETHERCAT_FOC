@@ -154,7 +154,7 @@ Sample                                Board dependency
 ``samples/drivers/uart/uart_tamagawa`` UART0 + PA02 hardware DE, 2.5 Mbps
 ``samples/ethercat/ecat_io``          ESC0 dual port + flash-emulated EEPROM
 ``samples/ethercat/ecat_cia402``      ESC0 + board_motor_control (PWM0/ADC/QEI1)
-``samples/motor_ctrl/bldc_foc``       PWM0 + ADC + QEI1 (software FOC path)
+``samples/motor_ctrl/bldc_foc``       PWM0 + ADC + SPI1 MT6816 (open loop by default)
 ====================================  =====================================
 
 Known limitations and open items
@@ -193,9 +193,9 @@ Known limitations and open items
 5. **Unfitted peripherals use no-op stubs** — I2C0/I2C2, UART4, PPI, SDM, PLB,
    EUI1, QEI0, QEO1, MCAN1 and the ENET0 PHY are not routed on this board.
 
-6. **No VSC / CLC on HPM5E31** — the hardware-FOC paths of ``bldc_foc`` and
-   ``ecat_cia402`` rely on ``BOARD_VSC`` / ``BOARD_CLC``, which this SoC does
-   not provide; only the software FOC path applies.
+6. **No VSC / CLC on HPM5E31** — ``bldc_foc`` uses software FOC. Select the
+   software path for ``ecat_cia402`` as well, since its hardware path requires
+   ``BOARD_VSC`` / ``BOARD_CLC``.
 
 7. **``tool_config.hpmpc`` is not provided** — it is a private HPM Pinmux Tool
    project file. It is not needed by ``start_gui`` to recognize the board or to
@@ -203,13 +203,10 @@ Known limitations and open items
 
 8. **FPU samples such as bldc_foc need an explicit ISA suffix**
 
-   ``samples/motor_ctrl/bldc_foc/CMakeLists.txt`` forces
-   ``RV_ARCH = rv32imafc`` and overrides the command line ``-DRV_ARCH``, which
-   produces ``unrecognized opcode fence.i, extension 'zifencei' required`` on
-   GCC 13. This is a sample-side setting, not a BSP issue (``clock.c``,
-   ``pinmux.c`` and ``board.c`` from this directory all compile fine). Changing
-   that line to ``rv32imafc_zicsr_zifencei`` was verified to build ``demo.elf``
-   successfully.
+   ``samples/motor_ctrl/bldc_foc/CMakeLists.txt`` selects ``rv32imafc``.
+   The SDK probes for required ISA extensions in ``cmake/toolchain.cmake``
+   and adds them to the build flags. Both Debug and Release builds passed
+   with the bundled GCC 13.2.0.
 
 Sources
 -------
