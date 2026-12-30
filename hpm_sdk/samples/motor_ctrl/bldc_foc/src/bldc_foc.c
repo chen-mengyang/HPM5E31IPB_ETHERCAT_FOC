@@ -24,6 +24,7 @@
 #include "hpm_mcl_loop.h"
 #include "mt6816.h"
 #include "speed_loop.h"
+#include "position_loop.h"
 #include "console.h"
 #include "hpm_mchtmr_drv.h"
 #include <string.h>
@@ -166,6 +167,11 @@ static volatile float current_id_ref, current_iq_ref;
 static volatile bool speed_mode;
 static volatile float speed_ref_rpm;
 static speed_loop_t speed_loop;
+static volatile position_mode_t position_mode;
+static volatile float position_target_deg;
+static volatile int position_zero_count;
+static volatile float position_extent_deg;
+static position_loop_t position_loop;
 static volatile int md_milli, mq_milli;
 static volatile int iavg_ma;
 static volatile int trace[8];
@@ -181,6 +187,7 @@ static void stop_motor(enum motor_fault_code reason)
     bridge_pending = false;
     align_mode = 0;
     speed_mode = false;
+    position_mode = position_off;
     ibus_avg_counts = 0;
     if (running) {
         running = false;
@@ -1077,6 +1084,18 @@ static void control_tick(void)
         }
         bridge_pending = false;
         if (speed_mode) speed_reset(&speed_loop, feedback.position);
+        if (position_mode != position_off) {
+            int delta = position_zero_count < 0 ? 0 : mt6816_delta(feedback.count, position_zero_count);
+            float start = (float)delta * (360.0f / ENCODER_CPR);
+            if (fabsf(start) > position_extent_deg) {
+                stop_motor(fault_none);
+                return;
+            }
+            position_loop = (position_loop_t){
+                .origin = feedback.position - delta, .start_deg = start, .extent_deg = position_extent_deg,
+                .phase_zero = mt6816_delta(feedback.count, POSITION_PHASE_ZERO) - delta
+            };
+        }
         enable_all_pwm_output();
         return;
     }
@@ -1120,8 +1139,25 @@ static void control_tick(void)
             return;
         }
     } else if (speed_mode && run_ticks % SPEED_DIVIDER == 0U) {
-        current_iq_ref = speed_update(&speed_loop, speed_ref_rpm, feedback.position,
-                                      run_ticks - bad_frames);
+        if (position_mode != position_off) {
+            speed_ref_rpm = position_update(&position_loop, feedback.position,
+                                            position_mode, position_target_deg, speed_loop.rpm);
+            if (position_mode == position_swing) {
+                /* Abort this profile on excessive travel or tracking loss. */
+                if (fabsf(position_loop.actual_deg) > position_loop.extent_deg + 2.0f ||
+                    fabsf(position_loop.ref_deg - position_loop.actual_deg) > 12.0f) {
+                    stop_motor(fault_stall);
+                    return;
+                }
+                if (position_loop.ms >= POSITION_END_MS) {
+                    stop_motor(fault_none);
+                    return;
+                }
+            }
+        }
+        float iq = speed_update(&speed_loop, speed_ref_rpm, feedback.position, run_ticks - bad_frames);
+        current_iq_ref = position_mode == position_swing ?
+            position_iq_command(iq, position_loop.iq_ff) : iq;
     }
 #endif
     servo_tick(u, v);
@@ -1167,6 +1203,9 @@ static void report(void)
     uint32_t tick = adc_ticks;
     unsigned state = running;
     bool speed_active = speed_mode;
+    bool position_active = position_mode != position_off;
+    uint32_t ms = bridge_pending ? 0U : position_loop.ms;
+    float ref_deg = position_loop.ref_deg, actual_deg = position_loop.actual_deg;
     float target_rpm = speed_ref_rpm, rpm = speed_loop.rpm;
     unsigned reason = fault;
     unsigned peak = peak_adc;
@@ -1176,6 +1215,15 @@ static void report(void)
     int ibus_ma = (int)((float)ibus_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
     int ibus_hw_ma = (int)((float)ibus_hw_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
     restore_global_irq(irq);
+    if (position_active) {
+        if (ms == 0U) return;
+        int n = snprintf(line, sizeof(line),
+            "RUN ms=%u ref_deg=%.3f deg=%.3f rpm_ref=%.2f rpm=%.2f iq_ref=%d iq=%d peak=%u err=%u mt=%u fault=%u\r\n",
+            (unsigned)ms, ref_deg, actual_deg, target_rpm, rpm, t[2], t[3],
+            peak, (unsigned)enc.errors, (unsigned)enc.status, reason);
+        if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
+        return;
+    }
     if (speed_active) {
         /* Keep the speed-mode report within the console DMA line limit. */
         int n = snprintf(line, sizeof(line),
@@ -1296,6 +1344,47 @@ static void handle_command(const char *cmd)
         start_motor();
         static const char msg[] = "ALIGN start id=1.0 iq=0 theta=0\r\n";
         console_send(msg, sizeof(msg) - 1);
+    } else if (!strncmp(cmd, "pos ", 4) || !strcmp(cmd, "swing10") || !strncmp(cmd, "swing10 ", 8) ||
+               !strncmp(cmd, "swing90 ", 8)) {
+        bool swing = cmd[0] == 's';
+        int zero_count = -1;
+        float target = 0.0f;
+        if (swing && cmd[7] == ' ') {
+            /* Reuse the same physical center after a stop or a firmware reset. */
+            char *end;
+            long count = strtol(cmd + 8, &end, 10);
+            if (end == cmd + 8 || *end || count < 0 || count >= ENCODER_CPR) return;
+            zero_count = (int)count;
+        } else if (!swing) {
+            char *end;
+            target = strtof(cmd + 4, &end);
+            if (end == cmd + 4 || *end || !isfinite(target) || fabsf(target) > POSITION_EXTENT_DEG) {
+                static const char msg[] = "USAGE pos [-45..45] deg\r\n";
+                console_send(msg, sizeof(msg) - 1);
+                return;
+            }
+        }
+        if (running) {
+            if (!swing && position_mode == position_hold && !fault) {
+                position_target_deg = target;
+            }
+        } else if (!fault && still_ms >= 100U && quiet_ticks >= PWM_FREQUENCY / 20U) {
+            position_target_deg = target;
+            position_zero_count = zero_count;
+            position_extent_deg = swing && cmd[5] == '9' ? POSITION_WIDE_DEG : POSITION_EXTENT_DEG;
+            position_mode = swing ? position_swing : position_hold;
+            speed_ref_rpm = 0.0f;
+            current_id_ref = current_iq_ref = 0.0f;
+            speed_mode = true;
+            start_motor();
+            if (!running) {
+                position_mode = position_off;
+                speed_mode = false;
+            }
+        }
+    } else if (position_mode != position_off) {
+        /* Require a stop before switching away from position control. */
+        return;
     } else if (!strncmp(cmd, "speed ", 6)) {
         char *end;
         float rpm = strtof(cmd + 6, &end);
@@ -1423,7 +1512,8 @@ int main(void)
     for (;;) {
         poll_commands();
         uint64_t now = mchtmr_get_count(HPM_MCHTMR);
-        if (now - last >= 100U * ticks_per_ms) {
+        uint32_t report_ms = position_mode != position_off ? 20U : 100U;
+        if (now - last >= report_ms * ticks_per_ms) {
             last = now;
             report();
         }

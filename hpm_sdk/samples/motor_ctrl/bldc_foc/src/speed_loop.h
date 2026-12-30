@@ -14,10 +14,10 @@
 /* Initial gains for mechanical RPM. Positive Iq decreases MT6816 position
  * on this assembly. Keep the polarity local to the outer loop. */
 #define SPEED_IQ_SIGN      (-1.0f)
-#define SPEED_KP           0.009f       /* A / rpm */
-#define SPEED_KI           0.04f        /* A / (rpm s) */
+#define SPEED_KP           0.022f       /* A / rpm */
+#define SPEED_KI           0.20f        /* A / (rpm s) */
 #define SPEED_KD           0.000003f    /* A s / rpm */
-#define SPEED_FILTER_ALPHA 0.2f
+#define SPEED_FILTER_ALPHA 0.30f
 
 typedef struct {
     int64_t position;

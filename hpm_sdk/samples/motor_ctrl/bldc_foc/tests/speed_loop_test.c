@@ -17,7 +17,7 @@ int main(void)
     /* Compare against positional PID away from the current rails. */
     speed_reset(&loop, 0);
     float sum = 0, previous = 0;
-    const float targets[] = { 100, 100, 50, 0, -100, -100 };
+    const float targets[] = { 10, 10, 5, 0, -10, -10 };
     for (unsigned i = 0; i < sizeof(targets) / sizeof(targets[0]); ++i) {
         float e = targets[i];
         sum += e / SPEED_LOOP_HZ;
