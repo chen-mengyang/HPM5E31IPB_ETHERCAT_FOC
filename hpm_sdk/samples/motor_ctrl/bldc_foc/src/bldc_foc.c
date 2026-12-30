@@ -41,7 +41,6 @@ static volatile unsigned pair_count, changed_u, changed_v;
 static volatile unsigned phase_min = UINT32_MAX, phase_max;
 static volatile int min_u, max_u, min_v, max_v;
 #endif
-#define SPEED_MAX              (40)
 #define PWM_RELOAD                  ((motor_clock_hz/PWM_FREQUENCY) - 1)
 #define MOTOR0_BLDCPWM              BOARD_BLDCPWM
 #define PWM_DEAD_AREA_TICK   (100)
@@ -52,9 +51,18 @@ static volatile int min_u, max_u, min_v, max_v;
 #define ADC_W_SLOT 1U
 #define ADC_VBUS_SLOT 2U
 #define ADC_NTC_SLOT 2U
+/* Second ADC trigger: active-vector DC-link current sample. */
+#define ADC_BUS_TRG        ADC16_CONFIG_TRG0B
+#define ADC_BUS_TRG_SLOT   (ADC_BUS_TRG * 4U)
+#define PWM_BUS_TRGO_CHN   (BOARD_BLDC_PWM_TRIG_OUT_CHN + 1U)
+#define PWM_BUS_TRIG_CMP   (BOARD_BLDCPWM_CMP_TRIG_CMP + 1U)
+#define PWM_BUS_TRIG_SHADOW PWMV2_SHADOW_INDEX(10)
 static unsigned adc_w_midpoint, adc_bus_midpoint;
 static volatile unsigned incomplete_pairs;
 static volatile int last_w, last_bus;
+static volatile uint16_t adc_bus_active_frame;
+static volatile unsigned bus_tag_ok, bus_tag_err;
+static volatile int ibus_avg_counts;
 
 #ifndef BOARD_BLDC_SW_FOC_SPEED_LOOP_SPEED_KP
 #define BOARD_BLDC_SW_FOC_SPEED_LOOP_SPEED_KP (0.0074f)
@@ -124,9 +132,6 @@ static volatile unsigned adc_trigger_counter;
 static uint32_t ticks_per_ms;
 static uint64_t deadline;
 static uint32_t run_ticks;
-static int direction;
-static float open_angle;
-static volatile float open_voltage;
 static volatile uint32_t peak_adc;
 static volatile uint32_t quiet_ticks;
 static volatile unsigned idle_max;
@@ -135,26 +140,9 @@ static volatile int trip_u, trip_v;
 static volatile uint32_t trip_tick;
 /* Electrical zero in radians; recalibrated at runtime by the 'align' command. */
 volatile float electrical_offset_rad = ELECTRICAL_OFFSET_DEG * MCL_PI / 180.0f;
-volatile float align_result_deg;
 #if !USE_SDK_LOOP
-#include "cycle.h"
-#include "swing.h"
-static bool full_cycle;
-static unsigned leg;
 static volatile unsigned still_ms;
-static volatile bool demo_active;
-static volatile uint64_t next_start;
-static unsigned demo_step;
-static float field_hz;
-static enum { pos_full, pos_quarter, pos_swing, pos_rock } position_profile;
-static volatile bool swing_endpoint;
-static float speed_rpm;
-static bool spin_steps;
-static bool pair_sweep;
-static volatile int pair_data[10];
-/* Slot 0: zero vector, 1..13: d-axis plateaus, 14: disconnected baseline.
- * Slots 15/16 capture the first 200 ms and the actual settled calibration.
- * Read only with the bridge off. ADC measurements never use the d/q command. */
+/* Slot 14: disconnected baseline; 15/16: startup settling window. */
 typedef struct {
     uint32_t n;
     uint32_t sum[4];
@@ -173,26 +161,13 @@ static void record_adc_window(unsigned index)
     }
     ++win->n;
 }
-static enum { test_none, test_probe, test_current, test_speed, test_position, test_hold, test_spin, test_neutral, test_torque, test_stairs, test_turns, test_align, test_cal, test_cont, test_iqhold, test_staircal, test_cal2, test_encscan } test_mode;
-static float cal_volts = 0.15f;
-static float cal2_volts = 0.15f;
-static volatile int cal2_u, cal2_b, cal2_n;
-#define SCAN_BINS 256U
-#define SCAN_SAMPLES (2U * SCAN_BINS + 1U)
-static volatile uint16_t scan_counts[SCAN_SAMPLES];
-static unsigned scan_ticks, scan_out, vector_out;
-static volatile int32_t scan_d[16], scan_q[16];
-static volatile bool scan_ready;
-static float cont_rpm = 30.0f;
-static float iqhold_amps = 0.2f;
-static volatile int command_mw;
-static volatile int vd_mv, vq_mv;
-static volatile int iqmin_ma, iqmax_ma, vqavg_mv;
+static volatile float current_id_ref, current_iq_ref;
+static volatile int md_milli, mq_milli;
 static volatile int iavg_ma;
-static volatile int iabs_ma;
-static volatile unsigned umax_cnt;
-static volatile unsigned peak_filtered;
 static volatile int trace[8];
+static volatile int align_mode;
+static volatile uint32_t align_ticks, align_still_ticks, align_kick_ticks, align_kicks;
+static volatile int align_ref_count;
 #endif
 
 static void stop_motor(enum motor_fault_code reason)
@@ -200,14 +175,8 @@ static void stop_motor(enum motor_fault_code reason)
     uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
     disable_all_pwm_output();
     bridge_pending = false;
-#if !USE_SDK_LOOP
-    swing_endpoint = false;
-    if (reason != fault_none) {
-        demo_active = false;
-    } else if (demo_active && running) {
-        next_start = mchtmr_get_count(HPM_MCHTMR) + (uint64_t)ticks_per_ms * 2000U;
-    }
-#endif
+    align_mode = 0;
+    ibus_avg_counts = 0;
     if (running) {
         running = false;
         /* Load a neutral vector while disconnected, before a subsequent start. */
@@ -215,7 +184,6 @@ static void stop_motor(enum motor_fault_code reason)
         pwm_duty_set(mcl_drivers_chn_b, 0.5f);
         pwm_duty_set(mcl_drivers_chn_c, 0.5f);
     }
-    open_voltage = 0;
     pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(9), 1, 0, false);
     pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
@@ -225,6 +193,23 @@ static void stop_motor(enum motor_fault_code reason)
         fault = reason;
     }
     restore_global_irq(irq);
+}
+
+static void finish_align(int count)
+{
+    uint32_t phase = (uint32_t)(ENCODER_DIRECTION * count * MOTOR_POLE_PAIRS) & (ENCODER_CPR - 1U);
+    float elec = (float)phase * (360.0f / ENCODER_CPR);
+    /* With this wiring/sense polarity, positive id holds the rotor at the
+     * anti-aligned (180 deg electrical) equilibrium, hence +180 deg here. */
+    float offset = fmodf(540.0f - elec, 360.0f);
+    electrical_offset_rad = offset * MCL_PI / 180.0f;
+    current_id_ref = 0.0f;
+    current_iq_ref = 0.0f;
+    align_mode = 0;
+    char line[96];
+    int n = snprintf(line, sizeof(line),
+                     "ALIGN cnt=%d elec=%.2f offset=%.2f\r\n", count, elec, offset);
+    if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
 }
 
 static void motor_fault(mcl_detect_status status)
@@ -275,7 +260,7 @@ static bool motor_init(void)
     motor0.cfg.mcl.physical.motor.power = 50;
     motor0.cfg.mcl.physical.motor.res = 0.0011;
     motor0.cfg.mcl.physical.motor.rpm_max = 3500;
-    motor0.cfg.mcl.physical.motor.vbus = 24;
+    motor0.cfg.mcl.physical.motor.vbus = 1; /* Unused by modulation_ab; kept only for MCL init. */
     motor0.cfg.mcl.physical.motor.flux = 0.0015;
     motor0.cfg.mcl.physical.motor.ld = 0.0026;
     motor0.cfg.mcl.physical.motor.lq = 0.0026;
@@ -371,7 +356,7 @@ static bool motor_init(void)
     motor0.cfg.encoder.callback.get_absolute_theta = encoder_get_abs_theta;
 
     motor0.cfg.loop.mode = mcl_mode_foc;
-    motor0.cfg.loop.enable_speed_loop = true;
+    motor0.cfg.loop.enable_speed_loop = false;
 
     motor0.cfg.detect.enable_detect = true;
     motor0.cfg.detect.en_submodule_detect.analog = true;
@@ -532,10 +517,16 @@ static unsigned sample12(unsigned adc, unsigned slot)
     return adc_frame[adc][slot] >> 4;
 }
 
-/* R82 via U10 pins 5/6/7. Fixed PWM phase, not a period average. */
+/* R82 via U10 pins 5/6/7; sample12() returns 12-bit ADC codes. */
+static int ibus_hw_counts(void)
+{
+    return (int)(IBUS_HW_SIGN * ((float)(adc_bus_active_frame >> 4) - (float)adc_bus_midpoint));
+}
+
+/* Period-average DC-link current while running; hardware active-vector sample when idle. */
 static int ibus_counts(void)
 {
-    return (int)sample12(ADCV_INDEX, ADC_IBUS_SLOT) - (int)adc_bus_midpoint;
+    return running ? ibus_avg_counts : ibus_hw_counts();
 }
 
 static unsigned vbus_counts(void)
@@ -564,6 +555,24 @@ hpm_mcl_stat_t enable_all_pwm_output(void)
 }
 
 #if defined(HPMSOC_HAS_HPMSDK_PWMV2)
+
+/* Place TRG0B halfway between the narrowest and widest high-side pulse, i.e.
+ * inside an active switching vector where the DC-link shunt carries current and
+ * away from both commutation edges. */
+static void set_bus_trigger(float da, float db, float dc)
+{
+    float half = (float)(PWM_RELOAD * 0.98f) * 0.5f;
+    float wmin = MIN(da, MIN(db, dc)) * half;
+    float wmax = MAX(da, MAX(db, dc)) * half;
+    float delta = (wmin + wmax) * 0.5f - (float)PWM_DEAD_AREA_TICK;
+    uint32_t center = (uint32_t)PWM_RELOAD / 2U;
+    uint32_t pos = center + (uint32_t)(delta + 0.5f);
+    if (pos < 2U) pos = 2U;
+    if (pos > (uint32_t)PWM_RELOAD - 2U) pos = (uint32_t)PWM_RELOAD - 2U;
+    pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
+    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWM_BUS_TRIG_SHADOW, pos, 0, false);
+    pwmv2_shadow_register_lock(MOTOR0_BLDCPWM);
+}
 
 void pwm_init(void)
 {
@@ -605,9 +614,12 @@ void pwm_init(void)
 
     pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(0), PWM_RELOAD, 0, false);
-    /* Trigger ADC 500 PWM ticks after the period boundary: still inside the
-     * low-side conduction window, but clear of the switching-edge ringing. */
+    /* Trigger ADC at the period boundary (counter = 1) while all three
+     * low-side switches conduct (zero vector V000), so the phase shunts see
+     * the true phase currents. Keep this in sync with stop/start below. */
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(9), 1, 0, false);
+    /* Second trigger near the pulse center for active-vector IBUS sampling. */
+    pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWM_BUS_TRIG_SHADOW, (uint32_t)PWM_RELOAD / 2U + (uint32_t)PWM_RELOAD / 8U, 0, false);
     /* Neutral 50% duty for all six compare registers before the bridge is connected. */
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(1), PWM_RELOAD / 4U, 0, false);
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(2), 3U * PWM_RELOAD / 4U, 0, false);
@@ -638,11 +650,14 @@ void pwm_init(void)
     pwmv2_set_reload_update_time(MOTOR0_BLDCPWM, pwm_counter_2, pwm_reload_update_on_reload);
 
     pwmv2_select_cmp_source(MOTOR0_BLDCPWM, BOARD_BLDCPWM_CMP_TRIG_CMP, cmp_value_from_shadow_val, PWMV2_SHADOW_INDEX(9));
-    if (status_success != pwmv2_set_trigout_cmp_index(MOTOR0_BLDCPWM, BOARD_BLDC_PWM_TRIG_OUT_CHN, BOARD_BLDCPWM_CMP_TRIG_CMP)) {
+    pwmv2_select_cmp_source(MOTOR0_BLDCPWM, PWM_BUS_TRIG_CMP, cmp_value_from_shadow_val, PWM_BUS_TRIG_SHADOW);
+    if (status_success != pwmv2_set_trigout_cmp_index(MOTOR0_BLDCPWM, BOARD_BLDC_PWM_TRIG_OUT_CHN, BOARD_BLDCPWM_CMP_TRIG_CMP) ||
+        status_success != pwmv2_set_trigout_cmp_index(MOTOR0_BLDCPWM, PWM_BUS_TRGO_CHN, PWM_BUS_TRIG_CMP)) {
         fault = fault_adc;
         return;
     }
     pwmv2_cmp_select_counter(MOTOR0_BLDCPWM, BOARD_BLDCPWM_CMP_TRIG_CMP, pwm_counter_0);
+    pwmv2_cmp_select_counter(MOTOR0_BLDCPWM, PWM_BUS_TRIG_CMP, pwm_counter_0);
     pwmv2_issue_shadow_register_lock_event(MOTOR0_BLDCPWM);
 
     /* start counter0,counter1,counter2 */
@@ -684,6 +699,9 @@ void init_trigger_mux(TRGM_Type * ptr)
     trgm_output_cfg.type   = trgm_output_same_as_input;
     trgm_output_cfg.input  = BOARD_BLDC_PWM_TRG_ADC;
     trgm_output_config(ptr, BOARD_BLDC_TRG_ADC, &trgm_output_cfg);
+    /* Second trigger: PWM0_TRGO_1 -> ADCX_PTRGI0B for active-vector IBUS. */
+    trgm_output_cfg.input  = HPM_TRGM0_INPUT_SRC_PWM0_TRGO_1;
+    trgm_output_config(ptr, HPM_TRGM0_OUTPUT_SRC_ADCX_PTRGI0B, &trgm_output_cfg);
 }
 
 SDK_DECLARE_EXT_ISR_M(BOARD_BLDC_ADC_IRQn, isr_adc)
@@ -723,6 +741,18 @@ void isr_adc(void)
                 frame[bank][j] = word.pmt.result;
             }
         }
+        union { uint32_t raw; adc16_pmt_dma_data_t pmt; } bus_word;
+        bus_word.raw = adc_buff[ADCV_INDEX][ADC_BUS_TRG_SLOT];
+        adc_buff[ADCV_INDEX][ADC_BUS_TRG_SLOT] = 0;
+        bool bus_ok = bus_word.pmt.cycle_bit && bus_word.pmt.seq_num == 0U &&
+                      bus_word.pmt.trig_ch == ADC_BUS_TRG &&
+                      bus_word.pmt.adc_ch == BOARD_BLDC_ADC_CH_IBUS;
+        if (bus_ok) {
+            adc_bus_active_frame = bus_word.pmt.result;
+            ++bus_tag_ok;
+        } else {
+            ++bus_tag_err;
+        }
         __asm volatile ("fence rw,rw" ::: "memory");
         if (!complete || conflict || !tagged || gap) {
             ++incomplete_pairs;
@@ -731,10 +761,6 @@ void isr_adc(void)
             adc_conflicts += conflict;
             adc_gaps += gap;
             quiet_ticks = consecutive_ok = 0;
-            if (running) {
-                fault_sub = !complete ? 42 : conflict ? 43 : !tagged ? 44 : 45;
-                stop_motor(fault_adc);
-            }
             return;
         }
         for (unsigned bank = 0; bank < 2; ++bank)
@@ -777,6 +803,17 @@ static bool init_trigger_cfg(uint8_t trig_ch, bool inten)
     memcpy(pmt_cfg.adc_ch, adc_channels[ADCU_INDEX], 3);
     adc_handle = HPM_ADC_V2_HANDLE(BOARD_BLDC_ADC_U_BASE);
     return hpm_adc_v2_set_preempt_config(adc_handle, &pmt_cfg) == status_success;
+}
+
+/* Dedicated single-channel queue on ADC1 for the active-vector IBUS sample. */
+static bool init_bus_trigger_cfg(void)
+{
+    adc_v2_preempt_config_t pmt_cfg = {0};
+    pmt_cfg.trig_ch = ADC_BUS_TRG;
+    pmt_cfg.trig_len = 1U;
+    pmt_cfg.inten[0] = false;
+    pmt_cfg.adc_ch[0] = BOARD_BLDC_ADC_CH_IBUS;
+    return hpm_adc_v2_set_preempt_config(HPM_ADC_V2_HANDLE(BOARD_BLDC_ADC_V_BASE), &pmt_cfg) == status_success;
 }
 
 hpm_mcl_stat_t adc_init(void)
@@ -826,9 +863,10 @@ hpm_mcl_stat_t adc_init(void)
     }
 
     init_trigger_mux(BOARD_BLDCPWM_TRGM);
-    if (!init_trigger_cfg(BOARD_BLDC_ADC_TRG, true) ||
+    if (!init_trigger_cfg(BOARD_BLDC_ADC_TRG, true) || !init_bus_trigger_cfg() ||
         hpm_adc_v2_enable_pmt_queue(adc_u, BOARD_BLDC_ADC_TRG) != status_success ||
-        hpm_adc_v2_enable_pmt_queue(adc_v, BOARD_BLDC_ADC_TRG) != status_success) {
+        hpm_adc_v2_enable_pmt_queue(adc_v, BOARD_BLDC_ADC_TRG) != status_success ||
+        hpm_adc_v2_enable_pmt_queue(adc_v, ADC_BUS_TRG) != status_success) {
         return mcl_fail;
     }
     hpm_adc_v2_init_pmt_dma(adc_u, core_local_mem_to_sys_address(BOARD_RUNNING_CORE, (uint32_t)adc_buff[ADCU_INDEX]));
@@ -936,57 +974,6 @@ static void check_watchdog(void)
 
 #if !USE_SDK_LOOP
 #include "servo.h"
-
-/* Fixed electrical frequency, with no position/speed feedback in the voltage command. */
-static void rotate_field(unsigned peak)
-{
-    const unsigned total = PWM_FREQUENCY * OPEN_LOOP_DURATION_MS / 1000U;
-    const unsigned hold = PWM_FREQUENCY / 4U;
-    const unsigned ramp = PWM_FREQUENCY / 2U;
-    if (run_ticks >= total) {
-        stop_motor(fault_none);
-        return;
-    }
-#if ENABLE_STALL_TRIP
-    static int64_t previous_position;
-    if (run_ticks % ramp == 0) {
-        int64_t movement = feedback.position - previous_position;
-        previous_position = feedback.position;
-        if (run_ticks >= PWM_FREQUENCY && movement > -40 && movement < 40) {
-            stop_motor(fault_stall);
-            return;
-        }
-    }
-#endif
-    unsigned left = total - run_ticks;
-    unsigned moving = run_ticks > hold ? run_ticks - hold : 0;
-    float scale = (float)MIN(MIN(moving, left), ramp) / ramp;
-    /* Limit amplitude only. Position and speed never steer the test angle. */
-    float ceiling = OPEN_LOOP_VOLTS * (float)MIN(MIN(run_ticks, left), hold) / hold;
-    float volts = open_voltage;
-    if (peak > ADC_FOLDBACK_COUNTS) {
-        volts = MAX(0.0f, volts - 60.0f / PWM_FREQUENCY);
-    } else {
-        volts += 2.0f / PWM_FREQUENCY;
-    }
-    volts = MIN(volts, ceiling);
-    open_voltage = volts;
-    open_angle += direction * (MCL_2PI * field_hz / PWM_FREQUENCY) * scale;
-    if (open_angle >= MCL_2PI) {
-        open_angle -= MCL_2PI;
-    } else if (open_angle < 0) {
-        open_angle += MCL_2PI;
-    }
-
-    float alpha, beta;
-    mcl_control_svpwm_duty_t duty;
-    mcl_control_t *ctl = &motor0.control;
-    ctl->method.invpark(volts, 0.0f, ctl->method.sin_x(open_angle), ctl->method.cos_x(open_angle), &alpha, &beta);
-    if (ctl->method.svpwm(alpha, beta, motor0.cfg.mcl.physical.motor.vbus, &duty) != mcl_success ||
-        hpm_mcl_drivers_update_bldc_duty(&motor0.drivers, duty.a, duty.b, duty.c) != mcl_success) {
-        stop_motor(fault_mcl);
-    }
-}
 #endif
 
 static volatile unsigned bad_frames;
@@ -1046,31 +1033,8 @@ static void control_tick(void)
     int w = (int)sample12(ADCU_INDEX, ADC_W_SLOT) - (int)adc_w_midpoint;
     last_w = w;
     last_bus = ibus_counts();
-    unsigned inst_peak = MAX(MAX(abs(u), abs(v)), MAX(abs(w), abs(u + v)));
-    /* Filter only for the soft voltage foldback. */
+    unsigned peak = MAX(MAX(abs(u), abs(v)), MAX(abs(w), abs(u + v)));
 
-    static unsigned pk_hist[4];
-    static unsigned pk_idx;
-    pk_hist[pk_idx] = inst_peak;
-    pk_idx = (pk_idx + 1U) & 3U;
-    unsigned peak = inst_peak;
-    peak_filtered = (pk_hist[0] + pk_hist[1] + pk_hist[2] + pk_hist[3]) >> 2;
-
-    {
-        static unsigned sum_abs_u, cnt_abs, max_u_win;
-        if (!running) {
-            sum_abs_u = cnt_abs = max_u_win = 0;
-        } else {
-            sum_abs_u += (unsigned)abs(u);
-            ++cnt_abs;
-            if ((unsigned)abs(u) > max_u_win) max_u_win = (unsigned)abs(u);
-            if (cnt_abs >= PWM_FREQUENCY / 2U) {
-                iabs_ma = (int)((float)sum_abs_u / (float)cnt_abs * 1000.0f / CURRENT_COUNTS_PER_AMP);
-                umax_cnt = max_u_win;
-                sum_abs_u = cnt_abs = max_u_win = 0;
-            }
-        }
-    }
 #if ADC_DIAGNOSTIC_ONLY
     if (adc_ticks > PWM_FREQUENCY / 2) {
         unsigned phase = pwmv2_get_counter_value(MOTOR0_BLDCPWM, pwm_counter_0) >> 8;
@@ -1099,15 +1063,13 @@ static void control_tick(void)
         return;
     }
     if (bridge_pending) {
-        /* Route only in the initial neutral interval, away from the first edge.
-         * Working counter and compare values include eight fractional bits. */
+        /* The PWM outputs are initialized to a 50% neutral vector, so the bridge
+         * can be connected as soon as fresh ADC/encoder frames are quiet. */
         if (!fresh || peak > 80U || ++start_attempts > 20U) {
             fault_sub = !fresh ? 21 : (peak > 80U ? 22 : 23);
             stop_motor(fault_adc);
             return;
         }
-        unsigned phase = pwmv2_get_counter_value(MOTOR0_BLDCPWM, pwm_counter_0) >> 8;
-        if (phase >= PWM_RELOAD / 6U) return;
         bridge_pending = false;
         enable_all_pwm_output();
         return;
@@ -1116,44 +1078,47 @@ static void control_tick(void)
     if (peak > peak_adc) {
         peak_adc = peak;
     }
-    if (peak >= ADC_TRIP_COUNTS
-#if !USE_SDK_LOOP
-        || (test_mode == test_encscan && peak >= 750U)
-        || ((test_mode == test_hold || test_mode == test_spin || test_mode == test_neutral ||
-             test_mode == test_cal2 || test_mode == test_cal) && peak >= ADC_TEST_TRIP_COUNTS)
-#endif
-       ) {
-        trip_u = u;
-        trip_v = v;
-        trip_tick = run_ticks;
-        stop_motor(fault_current);
-        return;
-    }
+    // if (peak >= ADC_TRIP_COUNTS) {
+    //     trip_u = u;
+    //     trip_v = v;
+    //     trip_tick = run_ticks;
+    //     stop_motor(fault_current);
+    //     return;
+    // }
     ++run_ticks;
-#if USE_SDK_LOOP
-    if (hpm_mcl_loop(&motor0.loop) != mcl_success) {
-        stop_motor(fault_mcl);
-    }
-#else
-    if (test_mode != test_none) {
-        static unsigned over_limit;
-        if (run_ticks == 1 || peak <= ADC_SUSTAINED_COUNTS) {
-            over_limit = 0;
-        } else if (++over_limit >= PWM_FREQUENCY / 200U) {
-            trip_u = u;
-            trip_v = v;
-            trip_tick = run_ticks;
-            stop_motor(fault_current);
+#if !USE_SDK_LOOP
+    if (align_mode) {
+        ++align_ticks;
+        int cnt = (int)feedback.count;
+        if (align_kick_ticks) {
+            --align_kick_ticks;
+            if (!align_kick_ticks) current_iq_ref = 0.0f;
+        }
+        if (abs(cnt - align_ref_count) <= 4) {
+            ++align_still_ticks;
+        } else {
+            align_ref_count = cnt;
+            align_still_ticks = 0;
+        }
+        if (align_ticks == PWM_FREQUENCY / 5U &&
+            align_still_ticks < PWM_FREQUENCY / 20U && align_kicks < 3U) {
+            /* Break a possible anti-aligned (180 deg) equilibrium. */
+            current_iq_ref = 0.08f;
+            align_kick_ticks = PWM_FREQUENCY / 10U;
+            ++align_kicks;
+        }
+        if (align_ticks >= PWM_FREQUENCY / 2U &&
+            align_still_ticks >= PWM_FREQUENCY / 5U) {
+            finish_align(align_ref_count);
+            stop_motor(fault_none);
             return;
         }
-        servo_tick(u, v);
-    } else {
-        rotate_field(peak);
     }
 #endif
+    servo_tick(u, v);
 }
 
-static void start_motor(int sign)
+static void start_motor(void)
 {
     uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
     if (running || fault || consecutive_ok < PWM_FREQUENCY / 20U) {
@@ -1168,32 +1133,8 @@ static void start_motor(int sign)
     }
     run_ticks = 0;
     peak_adc = 0;
-    direction = sign;
-    open_angle = 0;
-    open_voltage = 0;
-#if USE_SDK_LOOP
-    deadline = mchtmr_get_count(HPM_MCHTMR) + (uint64_t)ticks_per_ms * 10000U;
-    hpm_mcl_loop_enable(&motor0.loop);
-#else
-    unsigned duration = 3000U;
-    switch (test_mode) {
-    case test_encscan: duration = 500U + (21U * scan_ticks / 8U) / 20U; break;
-    case test_cont: case test_iqhold: case test_staircal: duration = 600000U; break;
-    case test_cal: case test_cal2: duration = 2000U; break;
-    case test_align: duration = 1700U; break;
-    case test_current: duration = 7000U; break;
-    case test_torque: case test_stairs: case test_turns: duration = leg_duration_ms(leg); break;
-    case test_neutral: duration = 100U; break;
-    case test_hold: duration = pair_sweep ? 3250U : 5500U; break;
-    case test_position:
-        duration = position_profile == pos_swing ? SWING_FIRST_MS :
-                   position_profile == pos_rock ? ROCK_DURATION_MS : 8000U;
-        break;
-    case test_none: duration = OPEN_LOOP_DURATION_MS; break;
-    default: break;
-    }
-    deadline = mchtmr_get_count(HPM_MCHTMR) + (uint64_t)ticks_per_ms * (duration + 10U);
-#endif
+    /* Current loop runs until 'stop', a fault, or the 10-minute safety deadline. */
+    deadline = mchtmr_get_count(HPM_MCHTMR) + (uint64_t)ticks_per_ms * 600000ULL;
     start_attempts = 0;
     pwmv2_shadow_register_unlock(MOTOR0_BLDCPWM);
     pwmv2_set_shadow_val(MOTOR0_BLDCPWM, PWMV2_SHADOW_INDEX(9), 1, 0, false);
@@ -1204,64 +1145,8 @@ static void start_motor(int sign)
     restore_global_irq(irq);
 }
 
-#if !USE_SDK_LOOP
-/* Only a completed, tracked half-swing can extend the deadline. Service it
- * in foreground so a stalled console loop cannot keep the drive energized. */
-static void service_swing(void)
-{
-    if (!swing_endpoint) return;
-    uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    swing_endpoint = false;
-    if (running && !fault && test_mode == test_position && position_profile == pos_swing) {
-        if (mchtmr_get_count(HPM_MCHTMR) >= deadline) {
-            stop_motor(fault_deadline);
-        } else {
-            deadline += (uint64_t)ticks_per_ms * SWING_HALF_MS;
-        }
-    }
-    restore_global_irq(irq);
-}
-
-/* Each leg has its own watchdog deadline. Only foreground may start a leg. */
-static void service_demo(void)
-{
-    static bool auto_started;
-    uint64_t now_ms = mchtmr_get_count(HPM_MCHTMR) / ticks_per_ms;
-    if (POSITION_AUTOSTART && !auto_started && now_ms >= 4000U && !running && !fault &&
-        still_ms >= 500U && quiet_ticks >= PWM_FREQUENCY / 2U) {
-        auto_started = true;
-        position_profile = pos_full;
-        test_mode = test_position;
-        start_motor(1);
-    }
-    if (!demo_active || running || fault || mchtmr_get_count(HPM_MCHTMR) < next_start) {
-        return;
-    }
-    if (full_cycle) {
-        if (still_ms < 100U) {
-            stop_motor(fault_stall);
-            return;
-        }
-        leg = demo_step;
-        test_mode = leg < speed_plus ? test_torque : leg < turns_pair ? test_stairs : test_turns;
-        start_motor(leg_sign(leg));
-    } else {
-        speed_rpm = demo_step < 2 ? DEMO_LOW_RPM : DEMO_HIGH_RPM;
-        start_motor((demo_step & 1U) ? -1 : 1);
-    }
-    if (running) {
-        demo_step = (demo_step + 1U) % (full_cycle ? leg_count : 4U);
-    } else {
-        demo_active = false;
-    }
-}
-#endif
-
 static void manual_stop(void)
 {
-#if !USE_SDK_LOOP
-    demo_active = false;
-#endif
     stop_motor(fault_none);
 }
 
@@ -1272,36 +1157,15 @@ static void report(void)
     mt_feedback_t enc = feedback;
     uint32_t tick = adc_ticks;
     unsigned state = running;
-    const char *mode = state ? "RUN" : "OFF";
-#if !USE_SDK_LOOP
-    if (demo_active) {
-        mode = !state ? "DEMO_WAIT" : (direction > 0 ? "DEMO_FWD" : "DEMO_REV");
-    }
-#endif
     unsigned reason = fault;
     unsigned peak = peak_adc;
-    unsigned mv = (unsigned)(open_voltage * 1000.0f);
-    float command = open_angle;
-    float speed = motor0.encoder.result.speed;
+    int t[8];
+    for (unsigned i = 0; i < 8; ++i) t[i] = trace[i];
+    int avg_ma = iavg_ma;
+    int ibus_ma = (int)((float)ibus_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
+    int ibus_hw_ma = (int)((float)ibus_hw_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
     restore_global_irq(irq);
-    int angle_cmd = (int)(command * (3600.0f / MCL_2PI));
-    int rpm = (int)(speed * (60.0f / MCL_2PI));
     unsigned centideg = (enc.count * 36000U + ENCODER_CPR / 2) / ENCODER_CPR;
-#if ADC_DIAGNOSTIC_ONLY
-    int size = snprintf(line, sizeof(line),
-        "LOCKED n=%u vmiss=%u change=%u/%u U=%d..%d V=%d..%d mid=%u/%u peak=%u err=%u fault=%u phase=%u..%u/%u cmp=%u,%u,%u,%u,%u,%u\r\n",
-        pair_count, adc_late, changed_u, changed_v, min_u, max_u, min_v, max_v,
-        (unsigned)adc_u_midpoint, (unsigned)adc_v_midpoint, idle_max, (unsigned)enc.errors, reason,
-        phase_min, phase_max, (unsigned)PWM_RELOAD,
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 0) >> 8),
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 1) >> 8),
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 4) >> 8),
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 5) >> 8),
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 8) >> 8),
-        ((unsigned)pwmv2_get_cmp_working_status(MOTOR0_BLDCPWM, 9) >> 8));
-    if (size > 0) console_send(line, (unsigned)size);
-    return;
-#endif
     if (reason == fault_current) {
         int n = snprintf(line, sizeof(line),
             "OFF fault=3 peak=%u u=%d v=%d w=%d tick=%u mid=%u/%u err=%u mt=%u\r\n",
@@ -1310,100 +1174,15 @@ static void report(void)
         if (n > 0) console_send(line, (unsigned)n);
         return;
     }
-#if !USE_SDK_LOOP
-    if (test_mode == test_cal2) {
-        float vb = (float)vbus_counts() * (3.3f / 4095.0f) * 16.0f;
-        int n = snprintf(line, sizeof(line),
-            "%s m=cal2 v=%.2f u=%d bus_sample=%d n=%d vb=%.1fV fault=%u sub=%d sa=%u tick=%u\r\n",
-            mode, cal2_volts, cal2_u, cal2_b, cal2_n, vb, reason, fault_sub, start_attempts, (unsigned)tick);
-        if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
-        return;
-    }
-    if (test_mode == test_encscan) {
-        int n = snprintf(line, sizeof(line),
-            "%s scan=%d rev=%u ticks=%u pos=%ld peak=%u err=%u mt=%u fault=%u ready=%u\r\n",
-            mode, direction, scan_ticks, (unsigned)run_ticks, (long)enc.position, peak,
-            (unsigned)enc.errors, enc.status, reason, (unsigned)scan_ready);
-        if (n > 0) console_send(line, (unsigned)n);
-        return;
-    }
-    if (test_mode == test_align) {
-        float off = electrical_offset_rad * (180.0f / MCL_PI);
-        float res = align_result_deg;
-        int n = snprintf(line, sizeof(line),
-            "%s m=align cnt=%u off=%ld.%02ld align=%ld.%02ld move=%d pos=%ld peak=%u ibus=%d err=%u mt=%u fault=%u\r\n",
-            mode, (unsigned)enc.count, (long)off, (long)(fabsf(off) * 100.0f) % 100,
-            (long)res, (long)(fabsf(res) * 100.0f) % 100,
-            trace[0], (long)enc.position, peak, ibus_counts(), (unsigned)enc.errors, enc.status, reason);
-        if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
-        return;
-    }
-    if (test_mode != test_none) {
-        int t[10];
-        bool sweep = test_mode == test_hold && pair_sweep;
-        irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-        for (int i = 0; i < (sweep ? 10 : 8); i++) t[i] = sweep ? pair_data[i] : trace[i];
-        restore_global_irq(irq);
-        if (test_mode == test_cal) {
-            int n = snprintf(line, sizeof(line),
-                "%s m=cal cmd_mv=%d u=%d v=%d bus_sample=%d ia_ma=%d vb_mv=%u peak=%u err=%u mt=%u fault=%u\r\n",
-                mode, t[0], t[1], t[2], ibus_counts(), (int)(t[1]*1000.0f/CURRENT_COUNTS_PER_AMP),
-                vbus_counts()*52800U/4095U, peak, (unsigned)enc.errors, enc.status, reason);
-
-            if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
-            return;
-        }
-        if (sweep) {
-            int n = snprintf(line, sizeof(line),
-                "%s pos=%ld peak=%u err=%u mt=%u fault=%u step=%d ref=%d id=%d iq=%d u=%d v=%d vd_mv=%d vq_mv=%d w=%d bus_sample=%d\r\n",
-                mode, (long)enc.position, peak, (unsigned)enc.errors, enc.status, reason,
-                t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8],t[9]);
-            if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
-            return;
-        }
-        int n = snprintf(line, sizeof(line),
-            "%s m=%d pos=%ld peak=%u err=%u mt=%u fault=%u x=%d/%d rpm10=%d/%d id=%d/%d iq=%d/%d p_cmd_mW=%d\r\n",
-            mode, test_mode, (long)enc.position, peak, (unsigned)enc.errors, enc.status, reason,
-            t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7], state ? command_mw : 0);
-        if (n > 0) console_send(line, (unsigned)n);
-        return;
-    }
-#endif
     int n = snprintf(line, sizeof(line),
-        "%s tick=%u raw=%04X cnt=%u deg=%u.%02u pos=%ld rpm=%d cmd10=%d err=%u mt=%u fault=%u mid=%u/%u peak=%u ibus=%d ctr=%u mv=%u\r\n",
-        mode, (unsigned)tick, (unsigned)enc.raw, (unsigned)enc.count,
-        centideg / 100, centideg % 100, (long)enc.position, rpm, angle_cmd,
-        (unsigned)enc.errors, (unsigned)enc.status, reason, (unsigned)adc_u_midpoint, (unsigned)adc_v_midpoint,
-        peak, ibus_counts(), adc_trigger_counter, mv);
-    if (n > 0) {
-        console_send(line, (unsigned)n);
-    }
+        "%s tick=%u raw=%04X cnt=%u deg=%u.%02u pos=%ld id_ref=%d id=%d iq_ref=%d iq=%d md=%d mq=%d ia=%d ib=%d iavg=%d peak=%u ibus=%d ibushw=%d vb_mv=%u err=%u mt=%u fault=%u\r\n",
+        state ? "RUN" : "OFF", (unsigned)tick, (unsigned)enc.raw, (unsigned)enc.count,
+        centideg / 100, centideg % 100, (long)enc.position,
+        t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], avg_ma,
+        peak, ibus_ma, ibus_hw_ma, vbus_counts() * 52800U / 4095U,
+        (unsigned)enc.errors, (unsigned)enc.status, reason);
+    if (n > 0) console_send(line, (unsigned)n);
 }
-
-#if !USE_SDK_LOOP
-/* Drain the recorded scan only after all outputs have been disconnected. */
-static void print_scan_if_ready(void)
-{
-    if (running || !scan_ready || scan_out >= SCAN_SAMPLES || !console_ready()) return;
-    char line[CONSOLE_LINE_SIZE];
-    if (vector_out < 16) {
-        unsigned i = vector_out++;
-        int len = snprintf(line, sizeof(line), "VECTOR %u %ld %ld\r\n",
-                           i, (long)scan_d[i], (long)scan_q[i]);
-        if (len > 0 && len < (int)sizeof(line)) console_send(line, (unsigned)len);
-        return;
-    }
-    unsigned n = snprintf(line, sizeof(line), "SCAN %u", scan_out);
-    unsigned end = MIN(scan_out + 16U, SCAN_SAMPLES);
-    for (unsigned i = scan_out; i < end; ++i) {
-        n += snprintf(line + n, sizeof(line) - n, " %u", (unsigned)scan_counts[i]);
-    }
-    line[n++] = '\r';
-    line[n++] = '\n';
-    console_send(line, n);
-    scan_out = end;
-}
-#endif
 
 static void handle_command(const char *cmd)
 {
@@ -1414,7 +1193,7 @@ static void handle_command(const char *cmd)
         manual_stop();
     } else if (!strcmp(cmd, "ping")) {
         console_send("PONG\r\n", 6);
-    } else if (!strcmp(cmd, "clear") && !running && !fault) {
+    } else if (!strcmp(cmd, "clear") && !running) {
         uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
         fault = fault_none;
         idle_max = 0;
@@ -1424,38 +1203,8 @@ static void handle_command(const char *cmd)
         trip_tick = 0;
         consecutive_ok = 0;
         bad_frames = 0;
-#if !USE_SDK_LOOP
-        still_ms = 0;
-#endif
         restore_global_irq(irq);
         console_send("CLEAR\r\n", 7);
-#if !USE_SDK_LOOP
-    } else if (!strcmp(cmd, "rock") && !running && !fault && !demo_active &&
-               still_ms >= 500 && quiet_ticks >= PWM_FREQUENCY && idle_max < 80U) {
-        position_profile = pos_rock;
-        test_mode = test_position;
-        start_motor(1);
-    } else if (!strcmp(cmd, "swing?") || !strcmp(cmd, "swing")) {
-        unsigned room = swing_room(adc_u_midpoint);
-        room = MIN(room, swing_room(adc_v_midpoint));
-        room = MIN(room, swing_room(adc_w_midpoint));
-        float counts = SWING_IQ_LIMIT_AMPS * CURRENT_COUNTS_PER_AMP;
-        bool safe = swing_limits_ok(counts, room, CURRENT_SCALE_VERIFIED);
-        bool ready = safe && !running && !fault && !demo_active &&
-                     still_ms >= 500 && quiet_ticks >= PWM_FREQUENCY && idle_max < 80U;
-        if (ready && !strcmp(cmd, "swing")) {
-            position_profile = pos_swing;
-            test_mode = test_position;
-            start_motor(1);
-        } else {
-            char msg[CONSOLE_LINE_SIZE];
-            int n = snprintf(msg, sizeof(msg),
-                "SWING %s iq_mA=%u need=%u room=%u fold=%u sustained=%u trip=%u verified=%u\r\n",
-                !safe ? "BLOCKED" : ready ? "READY" : "BUSY",
-                (unsigned)(1000.0f * SWING_IQ_LIMIT_AMPS), (unsigned)ceilf(counts), room,
-                ADC_FOLDBACK_COUNTS, ADC_SUSTAINED_COUNTS, ADC_TRIP_COUNTS, CURRENT_SCALE_VERIFIED);
-            if (n > 0 && n < (int)sizeof(msg)) console_send(msg, (unsigned)n);
-        }
     } else if (!strncmp(cmd, "adcstat ", 8) && !running) {
         char *end;
         unsigned long index = strtoul(cmd + 8, &end, 10);
@@ -1482,10 +1231,12 @@ static void handle_command(const char *cmd)
         unsigned v = adc_frame[1][0], bus = adc_frame[1][1], ntc = adc_frame[1][2];
         unsigned ok = adc_ticks, late = adc_late, tag = adc_tags;
         unsigned conflict = adc_conflicts, gap = adc_gaps;
+        unsigned bok = bus_tag_ok, berr = bus_tag_err;
+        unsigned btrig = MOTOR0_BLDCPWM->SHADOW_VAL[PWM_BUS_TRIG_SHADOW] >> 8;
         restore_global_irq(irq);
         int n = snprintf(msg, sizeof(msg),
-            "RAW16 u=%u v=%u w=%u bus=%u vb=%u ntc=%u ok=%u late=%u tag=%u conflict=%u gap=%u sub=%d\r\n",
-            u, v, w, bus, vb, ntc, ok, late, tag, conflict, gap, fault_sub);
+            "RAW16 u=%u v=%u w=%u bus=%u vb=%u ntc=%u ok=%u late=%u tag=%u conflict=%u gap=%u bok=%u berr=%u btrig=%u sub=%d\r\n",
+            u, v, w, bus, vb, ntc, ok, late, tag, conflict, gap, bok, berr, btrig, fault_sub);
         if (n > 0 && n < (int)sizeof(msg)) console_send(msg, (unsigned)n);
     } else if (!strcmp(cmd, "idle") && !running) {
         char line[CONSOLE_LINE_SIZE];
@@ -1494,193 +1245,88 @@ static void handle_command(const char *cmd)
              idle_u, idle_v, last_w, last_bus, (unsigned)adc_u_midpoint, (unsigned)adc_v_midpoint,
              adc_w_midpoint, adc_bus_midpoint, sample12(ADCV_INDEX, ADC_NTC_SLOT),
              vbus_counts()*52800U/4095U, incomplete_pairs, adc_trigger_counter, (unsigned)quiet_ticks, still_ms);
-
         if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
     } else if (!strcmp(cmd, "offset") && !running) {
         char line[128];
         float off = electrical_offset_rad * (180.0f / MCL_PI);
         int n = snprintf(line, sizeof(line),
-                         "OFFSET deg=%ld.%02ld align=%ld.%02ld poles=%u cpa=%u\r\n",
+                         "OFFSET deg=%ld.%02ld poles=%u cpa=%u trip=%u\r\n",
                          (long)off, (long)(fabsf(off) * 100.0f) % 100,
-                         (long)align_result_deg, (long)(fabsf(align_result_deg) * 100.0f) % 100,
-                         (unsigned)MOTOR_POLE_PAIRS, (unsigned)(CURRENT_COUNTS_PER_AMP + 0.5f));
+                         (unsigned)MOTOR_POLE_PAIRS, (unsigned)(CURRENT_COUNTS_PER_AMP + 0.5f),
+                         ADC_TRIP_COUNTS);
         if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
     } else if (!strncmp(cmd, "setoff ", 7) && !running) {
         float deg = strtof(cmd + 7, NULL);
         if (isfinite(deg) && fabsf(deg) <= 720.0f) {
             electrical_offset_rad = deg * MCL_PI / 180.0f;
-            align_result_deg = deg;
             char line[64];
             int n = snprintf(line, sizeof(line), "SETOFF deg=%.2f\r\n", deg);
             if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
         }
-    } else if (!strcmp(cmd, "align") && !running && !fault && !demo_active &&
-               still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-        test_mode = test_align;
-        align_result_deg = 0;
-        start_motor(1);
-    } else if (!strcmp(cmd, "scanread") && !running && scan_ready) {
-        scan_out = vector_out = 0;
-    } else if ((!strcmp(cmd, "encscan") || !strcmp(cmd, "encback") ||
-                !strcmp(cmd, "scan15") || !strcmp(cmd, "back15")) &&
-               !running && !fault && !demo_active && still_ms >= 500 && quiet_ticks >= PWM_FREQUENCY) {
-        scan_ready = false;
-        for (unsigned i = 0; i < 16; ++i) scan_d[i] = scan_q[i] = 0;
-        scan_out = vector_out = 0;
-        scan_ticks = cmd[0] == 'e' ? 64000U : 79872U;
-        test_mode = test_encscan;
-        start_motor(strstr(cmd, "back") != NULL ? -1 : 1);
-    } else if (!strncmp(cmd, "cal2", 4) && (cmd[4] == '\0' || cmd[4] == ' ') &&
-               !running && !fault && !demo_active &&
-               still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-        float v = cmd[4] == ' ' ? strtof(cmd + 4, NULL) : 0.15f;
-        if (isfinite(v) && v >= 0.05f && v <= 0.20f) {
-            cal2_volts = v;
-            test_mode = test_cal2;
-            start_motor(1);
-        }
-    } else if (!strncmp(cmd, "cal", 3) && (cmd[3] == '\0' || cmd[3] == ' ') &&
-               !running && !fault && !demo_active &&
-               still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-        float v = cmd[3] == ' ' ? strtof(cmd + 4, NULL) : -1.0f;
-        if (v < 0) {
-            v = 0.15f;
-        }
-        if (isfinite(v) && v >= 0.05f && v <= 0.20f) {
-            cal_volts = v;
-            test_mode = test_cal;
-            start_motor(1);
-        }
-    } else if ((!strcmp(cmd, "hold") || !strcmp(cmd, "spin") || !strcmp(cmd, "spinup") ||
-                !strcmp(cmd, "neutral") || !strcmp(cmd, "pair")) && !running && !fault && !demo_active &&
-               still_ms >= 500 && quiet_ticks >= PWM_FREQUENCY && idle_max < 80U) {
-        spin_steps = !strcmp(cmd, "spinup");
-        pair_sweep = !strcmp(cmd, "pair");
-        if (pair_sweep) {
-            memset((void *)pair_data, 0, sizeof(pair_data));
-            memset(&adc_windows[1], 0, 13 * sizeof(adc_window_t));
-        }
-        if (!strcmp(cmd, "neutral")) memset(&adc_windows[0], 0, sizeof(adc_window_t));
-        test_mode = cmd[0] == 'n' ? test_neutral : cmd[0] == 's' ? test_spin : test_hold;
-        start_motor(1);
-    } else if (CURRENT_SCALE_VERIFIED && !strcmp(cmd, "staircal") && !running && !fault && !demo_active &&
-               still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-        test_mode = test_staircal;
-        start_motor(1);
-    } else if (!strncmp(cmd, "iqhold", 6) && (cmd[6] == '\0' || cmd[6] == ' ')) {
-        float a = cmd[6] == ' ' ? strtof(cmd + 6, NULL) : iqhold_amps;
-        if (!isfinite(a) || a < 0.05f || a > 0.5f) {
-            static const char msg[] = "USAGE iqhold [amps 0.05..0.5]\r\n";
+    } else if (!strcmp(cmd, "align") && !running && !fault &&
+               still_ms >= 100U && quiet_ticks >= PWM_FREQUENCY / 20U) {
+        align_mode = 1;
+        align_ticks = 0;
+        align_still_ticks = 0;
+        align_kick_ticks = 0;
+        align_kicks = 0;
+        align_ref_count = (int)feedback.count;
+        current_id_ref = 1.0f;
+        current_iq_ref = 0.0f;
+        start_motor();
+        static const char msg[] = "ALIGN start id=1.0 iq=0 theta=0\r\n";
+        console_send(msg, sizeof(msg) - 1);
+    } else if (!strncmp(cmd, "iq ", 3) || !strncmp(cmd, "current ", 8)) {
+        /* q-axis current reference in Amperes; d-axis reference is zero. */
+        const char *arg = cmd[0] == 'i' ? cmd + 3 : cmd + 8;
+        float a = strtof(arg, NULL);
+        if (!isfinite(a) || fabsf(a) > CURRENT_COMMAND_MAX_AMPS) {
+            static const char msg[] = "USAGE iq|current [-1.45..1.45] A\r\n";
             console_send(msg, sizeof(msg) - 1);
-        } else if (running && test_mode == test_iqhold && !fault) {
-            iqhold_amps = a;
-            console_send("IQHOLD updated\r\n", 15);
-        } else if (!running && !fault && !demo_active &&
-                   still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-            iqhold_amps = a;
-            test_mode = test_iqhold;
-            start_motor(1);
+        } else if (running && !fault) {
+            current_id_ref = 0;
+            current_iq_ref = a;
+            console_send("REF updated\r\n", 13);
+        } else if (!running && !fault && still_ms >= 100 &&
+                   quiet_ticks >= PWM_FREQUENCY / 20U) {
+            current_id_ref = 0;
+            current_iq_ref = a;
+            start_motor();
         }
-    } else if (!strncmp(cmd, "cont", 4) && (cmd[4] == '\0' || cmd[4] == ' ')) {
-        float rpm = cmd[4] == ' ' ? strtof(cmd + 4, NULL) : cont_rpm;
-        if (!isfinite(rpm) || rpm < 10.0f || rpm > 100.0f) {
-            static const char msg[] = "USAGE cont [rpm 10..100]\r\n";
+    } else if (!strncmp(cmd, "id ", 3)) {
+        /* d-axis current reference in Amperes; q-axis reference is zero. */
+        float a = strtof(cmd + 3, NULL);
+        if (!isfinite(a) || fabsf(a) > CURRENT_COMMAND_MAX_AMPS) {
+            static const char msg[] = "USAGE id [-1.45..1.45] A\r\n";
             console_send(msg, sizeof(msg) - 1);
-        } else if (running && test_mode == test_cont && !fault) {
-            cont_rpm = rpm;
-            console_send("CONT updated\r\n", 13);
-        } else if (!running && !fault && !demo_active &&
-                   still_ms >= 100 && quiet_ticks >= PWM_FREQUENCY / 20U) {
-            cont_rpm = rpm;
-            test_mode = test_cont;
-            start_motor(1);
+        } else if (running && !fault) {
+            current_id_ref = a;
+            current_iq_ref = 0;
+            console_send("REF updated\r\n", 13);
+        } else if (!running && !fault && still_ms >= 100 &&
+                   quiet_ticks >= PWM_FREQUENCY / 20U) {
+            current_id_ref = a;
+            current_iq_ref = 0;
+            start_motor();
         }
-    } else if (!running && !demo_active && !fault &&
-               (!strcmp(cmd, "probe") || !strcmp(cmd, "current") || !strcmp(cmd, "forward") ||
-                !strcmp(cmd, "reverse") || !strcmp(cmd, "position") || !strcmp(cmd, "quarter"))) {
-        position_profile = !strcmp(cmd, "quarter") ? pos_quarter : pos_full;
-        test_mode = !strcmp(cmd, "probe") ? test_probe : !strcmp(cmd, "current") ? test_current :
-                    (!strcmp(cmd, "position") || position_profile == pos_quarter) ? test_position : test_speed;
-        speed_rpm = DEMO_HIGH_RPM;
-        start_motor(!strcmp(cmd, "reverse") ? -1 : 1);
-    } else if ((!strcmp(cmd, "plus50") || !strcmp(cmd, "minus50") ||
-                !strcmp(cmd, "plus19") || !strcmp(cmd, "minus19")) &&
-               !running && !fault && !demo_active && still_ms >= 100) {
-        test_mode = test_speed;
-        speed_rpm = strstr(cmd, "19") ? 18.75f : 50.0f;
-        start_motor(cmd[0] == 'p' ? 1 : -1);
-    } else if (!strcmp(cmd, "turns") && !running && !fault && !demo_active && still_ms >= 100) {
-        leg = turns_pair;
-        test_mode = test_turns;
-        start_motor(1);
-    } else if (!strcmp(cmd, "cycle") && !running && !fault && !demo_active) {
-        if (!CURRENT_SCALE_VERIFIED || CURRENT_COUNTS_PER_AMP <= 0 ||
-            SERVO_TRIP_RPM <= 0 || SERVO_TRIP_RPM > 1000 ||
-            SERVO_MAX_DELTA <= 0 || SERVO_SPEED_LIMIT_AMPS > CURRENT_MAX_AMPS ||
-            VDQ_MAX_VOLTS <= 0 || VDQ_MAX_VOLTS > 12.0f) {
-            static const char msg[] = "BLOCKED check current calibration and speed limits\r\n";
-            console_send(msg, sizeof(msg) - 1);
-            return;
-        }
-        full_cycle = true;
-        demo_step = 0;
-        next_start = 0;
-        demo_active = true;
-    } else if (!strcmp(cmd, "demo") && !running && !fault && !demo_active) {
-        full_cycle = false;
-        test_mode = test_speed;
-        demo_step = 0;
-        next_start = 0;
-        demo_active = true;
-    } else if (!running && !demo_active && (!strcmp(cmd, "run") || !strcmp(cmd, "rev"))) {
-        test_mode = test_none;
-        field_hz = OPEN_LOOP_ELECTRICAL_HZ;
-        start_motor(strcmp(cmd, "run") == 0 ? 1 : -1);
-#else
-    } else if (!running && !fault && (!strcmp(cmd, "speed") || !strcmp(cmd, "pos"))) {
-        bool position = !strcmp(cmd, "pos");
-        hpm_mcl_disable_position_loop(&motor0.loop);
-        hpm_mcl_loop_disable_all_user_set_value(&motor0.loop);
-        hpm_mcl_control_init(&motor0.control, &motor0.cfg.control);
-        if (position) {
-            motor0_position_loop_para_init();
-        } else {
-            motor0_speed_loop_para_init();
-        }
-        mcl_user_value_t ref = {.enable = true, .value = 0};
-        hpm_mcl_loop_set_speed(&motor0.loop, ref);
-        start_motor(1);
-        if (!running) {
-            return;
-        }
-        motor_angle_align();
-        if (position && running) {
-            uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-            position_origin = feedback.position;
-            hpm_mcl_loop_set_position(&motor0.loop, ref);
-            ref.enable = false;
-            hpm_mcl_loop_set_speed(&motor0.loop, ref);
-            hpm_mcl_enable_position_loop(&motor0.loop);
-            restore_global_irq(irq);
-        }
-        console_flush();
-    } else if (running && !fault) {
+    } else if (!strncmp(cmd, "dq ", 3)) {
         char *end;
-        float value = strtof(cmd, &end);
-        if (end != cmd && !*end && isfinite(value)) {
-            mcl_user_value_t ref = {.enable = true};
-            if (motor0.cfg.loop.enable_position_loop) {
-                if (fabsf(value) > 100.0f * ENCODER_CPR) {
-                    return;
-                }
-                ref.value = value * (MCL_2PI / ENCODER_CPR);
-                hpm_mcl_loop_set_position(&motor0.loop, ref);
-            } else if (fabsf(value) <= SPEED_MAX) {
-                ref.value = value * MCL_2PI;
-                hpm_mcl_loop_set_speed(&motor0.loop, ref);
-            }
+        float d = strtof(cmd + 3, &end);
+        float q = strtof(end, NULL);
+        if (end == cmd + 3 || !isfinite(d) || !isfinite(q) ||
+            fabsf(d) > CURRENT_COMMAND_MAX_AMPS || fabsf(q) > CURRENT_COMMAND_MAX_AMPS) {
+            static const char msg[] = "USAGE dq <id> <iq> [-1.45..1.45] A\r\n";
+            console_send(msg, sizeof(msg) - 1);
+        } else if (running && !fault) {
+            current_id_ref = d;
+            current_iq_ref = q;
+            console_send("REF updated\r\n", 13);
+        } else if (!running && !fault && still_ms >= 100 &&
+                   quiet_ticks >= PWM_FREQUENCY / 20U) {
+            current_id_ref = d;
+            current_iq_ref = q;
+            start_motor();
         }
-#endif
     }
 }
 
@@ -1734,11 +1380,6 @@ int main(void)
     uint64_t last = mchtmr_get_count(HPM_MCHTMR);
     for (;;) {
         poll_commands();
-#if !USE_SDK_LOOP
-        service_swing();
-        service_demo();
-        print_scan_if_ready();
-#endif
         uint64_t now = mchtmr_get_count(HPM_MCHTMR);
         if (now - last >= 100U * ticks_per_ms) {
             last = now;

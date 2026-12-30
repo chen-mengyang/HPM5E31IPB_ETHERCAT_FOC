@@ -49,11 +49,9 @@ static inline unsigned swing_room(unsigned mid)
     return mid < 4095U - mid ? mid : 4095U - mid;
 }
 
-static inline bool swing_limits_ok(float requested_counts, unsigned room, bool verified)
+static inline bool swing_limits_ok(float requested_counts, unsigned room)
 {
-    return verified && requested_counts > 0 && requested_counts < ADC_FOLDBACK_COUNTS &&
-           ADC_FOLDBACK_COUNTS < ADC_SUSTAINED_COUNTS &&
-           ADC_SUSTAINED_COUNTS < ADC_TRIP_COUNTS && ADC_TRIP_COUNTS < room;
+    return requested_counts > 0 && requested_counts < ADC_TRIP_COUNTS && ADC_TRIP_COUNTS < room;
 }
 
 /* Rewind time only, never the encoder origin or PI state. */
@@ -87,14 +85,14 @@ static inline int swing_target(unsigned ms, float *rpm)
 }
 
 /* Conditional integration prevents winding up against the current limit. */
-static inline float swing_speed_pi(float error, float *sum, bool foldback)
+static inline float swing_speed_pi(float error, float *sum)
 {
     const float limit = SWING_IQ_LIMIT_AMPS;
     float delta = error * SERVO_SPEED_KI_TICK;
     float candidate = *sum + delta;
     float p = error * SERVO_SPEED_KP;
-    if (!foldback && ((delta > 0 && p + candidate <= limit) ||
-                      (delta < 0 && p + candidate >= -limit))) {
+    if ((delta > 0 && p + candidate <= limit) ||
+        (delta < 0 && p + candidate >= -limit)) {
         *sum = candidate;
     }
     float iq = p + *sum;

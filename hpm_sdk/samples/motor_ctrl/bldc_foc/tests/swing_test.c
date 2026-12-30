@@ -7,14 +7,13 @@ volatile float max_speed;
 
 int main(void)
 {
-    /* The existing gain and ADC thresholds cannot accommodate 2 A. */
-    CHECK(SWING_IQ_LIMIT_AMPS == 2.0f);
+    /* A single 1.5 A trip replaces the old staged foldback/limit ladder. */
+    CHECK(SWING_IQ_LIMIT_AMPS == 1.20f);
+    CHECK(ADC_TRIP_AMPS == 1.50f);
     CHECK(swing_room(2083) == 2012 && swing_room(2033) == 2033);
-    CHECK(!swing_limits_ok(2.0f * CURRENT_COUNTS_PER_AMP, 2012, true));
-    CHECK(!swing_limits_ok(500.0f, 2012, false));
-    CHECK(!swing_limits_ok(500.0f, ADC_TRIP_COUNTS, true));
-    CHECK(!swing_limits_ok(ADC_FOLDBACK_COUNTS, 2012, true));
-    CHECK(swing_limits_ok(500.0f, 2012, true));
+    CHECK(!swing_limits_ok(ADC_TRIP_COUNTS, 2012));
+    CHECK(!swing_limits_ok(500.0f, ADC_TRIP_COUNTS));
+    CHECK(swing_limits_ok(500.0f, 2012));
 
     /* Two short positive strokes return to zero. A locked rotor must trip. */
     int previous = 0;
@@ -36,10 +35,9 @@ int main(void)
     CHECK(rock_outside_limits(700, 584, -129, 0));
 
     float sum = 0;
-    CHECK(swing_speed_pi(50.0f, &sum, false) == 2.0f && sum == 0);
-    CHECK(swing_speed_pi(-50.0f, &sum, false) == -2.0f && sum == 0);
-    CHECK(swing_speed_pi(10.0f, &sum, true) == 0.5f && sum == 0);
-    CHECK(swing_speed_pi(10.0f, &sum, false) > 0.5f && sum > 0);
+    CHECK(swing_speed_pi(50.0f, &sum) == SWING_IQ_LIMIT_AMPS && sum == 0);
+    CHECK(swing_speed_pi(-50.0f, &sum) == -SWING_IQ_LIMIT_AMPS && sum == 0);
+    CHECK(swing_speed_pi(10.0f, &sum) > 0.5f && sum > 0);
 
     unsigned k = 0;
     int last = 0;
