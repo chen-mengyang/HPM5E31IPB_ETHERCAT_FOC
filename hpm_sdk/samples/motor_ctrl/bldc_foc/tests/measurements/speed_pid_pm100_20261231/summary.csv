@@ -1,0 +1,4 @@
+﻿case,rpm_ref,start_peak_rpm,start_overshoot_pct,steady_rpm_pos,steady_rpm_snapshot,steady_min_rpm,steady_max_rpm,steady_pp_rpm,steady_sd_rpm,steady_iq_mean_A,steady_iq_sd_A,steady_iq_min_A,steady_iq_max_A,steady_iq_ref_mean_A
+baseline,100,139.53,39.53,99.99489,100.86715,94.5,108.67,14.17,4.04332,-0.19274,0.02749,-0.245,-0.125,-0.16345
+pos,100,105.77,5.77,100.01136,99.68969,94.83,106.34,11.51,3.82461,-0.14195,0.0328,-0.194,-0.084,-0.16617
+neg,-100,-106.76,6.76,-99.99943,-99.01338,-106.79,-92.63,14.16,4.8941,0.10102,0.01492,0.078,0.131,0.17295

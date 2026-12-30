@@ -1,0 +1,166 @@
+﻿95 OFF tick=692000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=1 ibushw=1 vb_mv=23827 err=0 mt=0 fault=0
+185 OFF tick=694000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=1 ibushw=1 vb_mv=23905 err=0 mt=0 fault=0
+292 OFF tick=696000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=0 ibushw=0 vb_mv=23905 err=0 mt=0 fault=0
+385 OFF tick=698000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=1 ibushw=1 vb_mv=23853 err=0 mt=0 fault=0
+479 OFF tick=700000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=0 ibushw=0 vb_mv=23943 err=0 mt=0 fault=0
+589 OFF tick=702000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=0 ibushw=0 vb_mv=23879 err=0 mt=0 fault=0
+684 OFF tick=704000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=1 ibushw=1 vb_mv=23879 err=0 mt=0 fault=0
+779 OFF tick=706000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=3 ibushw=3 vb_mv=23879 err=0 mt=0 fault=0
+872 OFF tick=708000 raw=3F55 cnt=4054 deg=89.08 pos=409612 id_ref=0 id=-5 iq_ref=-145 iq=-109 md=0 mq=-22 ia=-51 ib=109 iavg=174 peak=498 ibus=0 ibushw=0 vb_mv=23892 err=0 mt=0 fault=0
+879 >>> speed -100
+982 RUN tick=710000 rpm_ref=-100.00 rpm=-99.64 pos=408693 id_ref=0 id=87 iq_ref=165 iq=149 peak=503 err=0 mt=0 fault=0
+1076 RUN tick=712000 rpm_ref=-100.00 rpm=-95.91 pos=405974 id_ref=0 id=42 iq_ref=197 iq=97 peak=503 err=0 mt=0 fault=0
+1185 RUN tick=714000 rpm_ref=-100.00 rpm=-93.66 pos=403264 id_ref=0 id=-24 iq_ref=223 iq=130 peak=503 err=0 mt=0 fault=0
+1276 RUN tick=716000 rpm_ref=-100.00 rpm=-106.76 pos=400534 id_ref=0 id=-31 iq_ref=106 iq=82 peak=503 err=0 mt=0 fault=0
+1371 RUN tick=718000 rpm_ref=-100.00 rpm=-97.57 pos=397820 id_ref=0 id=-71 iq_ref=189 iq=106 peak=503 err=0 mt=0 fault=0
+1465 RUN tick=720000 rpm_ref=-100.00 rpm=-96.00 pos=395067 id_ref=0 id=-24 iq_ref=198 iq=111 peak=503 err=0 mt=0 fault=0
+1576 RUN tick=722000 rpm_ref=-100.00 rpm=-104.90 pos=392287 id_ref=0 id=51 iq_ref=116 iq=84 peak=503 err=0 mt=0 fault=0
+1685 RUN tick=724000 rpm_ref=-100.00 rpm=-96.95 pos=389585 id_ref=0 id=31 iq_ref=185 iq=97 peak=503 err=0 mt=0 fault=0
+1779 RUN tick=726000 rpm_ref=-100.00 rpm=-93.42 pos=386874 id_ref=0 id=-23 iq_ref=225 iq=122 peak=503 err=0 mt=0 fault=0
+1870 RUN tick=728000 rpm_ref=-100.00 rpm=-106.40 pos=384146 id_ref=0 id=-23 iq_ref=112 iq=83 peak=503 err=0 mt=0 fault=0
+1980 RUN tick=730000 rpm_ref=-100.00 rpm=-97.57 pos=381433 id_ref=0 id=-68 iq_ref=188 iq=106 peak=503 err=0 mt=0 fault=0
+2074 RUN tick=732000 rpm_ref=-100.00 rpm=-96.04 pos=378680 id_ref=0 id=-14 iq_ref=197 iq=111 peak=503 err=0 mt=0 fault=0
+2169 RUN tick=734000 rpm_ref=-100.00 rpm=-105.04 pos=375902 id_ref=0 id=61 iq_ref=115 iq=92 peak=503 err=0 mt=0 fault=0
+2278 RUN tick=736000 rpm_ref=-100.00 rpm=-96.62 pos=373200 id_ref=0 id=34 iq_ref=190 iq=94 peak=503 err=0 mt=0 fault=0
+2387 RUN tick=738000 rpm_ref=-100.00 rpm=-93.93 pos=370491 id_ref=0 id=-17 iq_ref=218 iq=126 peak=503 err=0 mt=0 fault=0
+2482 RUN tick=740000 rpm_ref=-100.00 rpm=-106.42 pos=367763 id_ref=0 id=-29 iq_ref=112 iq=79 peak=503 err=0 mt=0 fault=0
+2578 RUN tick=742000 rpm_ref=-100.00 rpm=-97.57 pos=365051 id_ref=0 id=-70 iq_ref=189 iq=103 peak=503 err=0 mt=0 fault=0
+2671 RUN tick=744000 rpm_ref=-100.00 rpm=-95.99 pos=362299 id_ref=0 id=-17 iq_ref=198 iq=111 peak=503 err=0 mt=0 fault=0
+2781 RUN tick=746000 rpm_ref=-100.00 rpm=-104.51 pos=359520 id_ref=0 id=44 iq_ref=122 iq=84 peak=503 err=0 mt=0 fault=0
+2873 RUN tick=748000 rpm_ref=-100.00 rpm=-96.71 pos=356817 id_ref=0 id=32 iq_ref=187 iq=96 peak=503 err=0 mt=0 fault=0
+2982 RUN tick=750000 rpm_ref=-100.00 rpm=-93.63 pos=354108 id_ref=0 id=-22 iq_ref=220 iq=120 peak=503 err=0 mt=0 fault=0
+3076 RUN tick=752000 rpm_ref=-100.00 rpm=-106.78 pos=351379 id_ref=0 id=-29 iq_ref=106 iq=81 peak=503 err=0 mt=0 fault=0
+3187 RUN tick=754000 rpm_ref=-100.00 rpm=-97.45 pos=348667 id_ref=0 id=-75 iq_ref=190 iq=109 peak=503 err=0 mt=0 fault=0
+3281 RUN tick=756000 rpm_ref=-100.00 rpm=-95.94 pos=345914 id_ref=0 id=-18 iq_ref=199 iq=114 peak=503 err=0 mt=0 fault=0
+3374 RUN tick=758000 rpm_ref=-100.00 rpm=-104.75 pos=343136 id_ref=0 id=52 iq_ref=121 iq=90 peak=503 err=0 mt=0 fault=0
+3468 RUN tick=760000 rpm_ref=-100.00 rpm=-95.95 pos=340433 id_ref=0 id=39 iq_ref=196 iq=94 peak=503 err=0 mt=0 fault=0
+3592 RUN tick=762000 rpm_ref=-100.00 rpm=-93.13 pos=337724 id_ref=0 id=-22 iq_ref=227 iq=123 peak=503 err=0 mt=0 fault=0
+3686 RUN tick=764000 rpm_ref=-100.00 rpm=-106.60 pos=334995 id_ref=0 id=-29 iq_ref=107 iq=81 peak=503 err=0 mt=0 fault=0
+3780 RUN tick=766000 rpm_ref=-100.00 rpm=-97.64 pos=332282 id_ref=0 id=-76 iq_ref=188 iq=107 peak=503 err=0 mt=0 fault=0
+3874 RUN tick=768000 rpm_ref=-100.00 rpm=-95.68 pos=329530 id_ref=0 id=-20 iq_ref=201 iq=107 peak=503 err=0 mt=0 fault=0
+3981 RUN tick=770000 rpm_ref=-100.00 rpm=-105.00 pos=326750 id_ref=0 id=50 iq_ref=115 iq=84 peak=503 err=0 mt=0 fault=0
+4075 RUN tick=772000 rpm_ref=-100.00 rpm=-96.73 pos=324048 id_ref=0 id=34 iq_ref=186 iq=96 peak=503 err=0 mt=0 fault=0
+4170 RUN tick=774000 rpm_ref=-100.00 rpm=-92.93 pos=321339 id_ref=0 id=-17 iq_ref=229 iq=131 peak=503 err=0 mt=0 fault=0
+4280 RUN tick=776000 rpm_ref=-100.00 rpm=-106.11 pos=318611 id_ref=0 id=-28 iq_ref=114 iq=81 peak=503 err=0 mt=0 fault=0
+4388 RUN tick=778000 rpm_ref=-100.00 rpm=-97.37 pos=315898 id_ref=0 id=-77 iq_ref=190 iq=109 peak=503 err=0 mt=0 fault=0
+4481 RUN tick=780000 rpm_ref=-100.00 rpm=-95.62 pos=313147 id_ref=0 id=-18 iq_ref=204 iq=115 peak=503 err=0 mt=0 fault=0
+4575 RUN tick=782000 rpm_ref=-100.00 rpm=-104.89 pos=310367 id_ref=0 id=60 iq_ref=117 iq=92 peak=503 err=0 mt=0 fault=0
+4669 RUN tick=784000 rpm_ref=-100.00 rpm=-96.51 pos=307665 id_ref=0 id=38 iq_ref=191 iq=92 peak=503 err=0 mt=0 fault=0
+4778 RUN tick=786000 rpm_ref=-100.00 rpm=-93.38 pos=304956 id_ref=0 id=-22 iq_ref=225 iq=121 peak=503 err=0 mt=0 fault=0
+4886 RUN tick=788000 rpm_ref=-100.00 rpm=-105.88 pos=302227 id_ref=0 id=-29 iq_ref=116 iq=82 peak=503 err=0 mt=0 fault=0
+4981 RUN tick=790000 rpm_ref=-100.00 rpm=-97.46 pos=299515 id_ref=0 id=-74 iq_ref=190 iq=106 peak=503 err=0 mt=0 fault=0
+5076 RUN tick=792000 rpm_ref=-100.00 rpm=-95.84 pos=296763 id_ref=0 id=-24 iq_ref=200 iq=112 peak=503 err=0 mt=0 fault=0
+5183 RUN tick=794000 rpm_ref=-100.00 rpm=-105.23 pos=293984 id_ref=0 id=46 iq_ref=114 iq=85 peak=503 err=0 mt=0 fault=0
+5278 RUN tick=796000 rpm_ref=-100.00 rpm=-96.46 pos=291281 id_ref=0 id=22 iq_ref=192 iq=95 peak=503 err=0 mt=0 fault=0
+5372 RUN tick=798000 rpm_ref=-100.00 rpm=-93.17 pos=288573 id_ref=0 id=-21 iq_ref=227 iq=128 peak=503 err=0 mt=0 fault=0
+5466 RUN tick=800000 rpm_ref=-100.00 rpm=-106.11 pos=285844 id_ref=0 id=-32 iq_ref=114 iq=82 peak=503 err=0 mt=0 fault=0
+5577 RUN tick=802000 rpm_ref=-100.00 rpm=-97.37 pos=283130 id_ref=0 id=-77 iq_ref=190 iq=109 peak=503 err=0 mt=0 fault=0
+5687 RUN tick=804000 rpm_ref=-100.00 rpm=-95.39 pos=280379 id_ref=0 id=-22 iq_ref=206 iq=119 peak=503 err=0 mt=0 fault=0
+5781 RUN tick=806000 rpm_ref=-100.00 rpm=-105.15 pos=277599 id_ref=0 id=59 iq_ref=114 iq=90 peak=503 err=0 mt=0 fault=0
+5875 RUN tick=808000 rpm_ref=-100.00 rpm=-96.46 pos=274897 id_ref=0 id=38 iq_ref=192 iq=91 peak=503 err=0 mt=0 fault=0
+5984 RUN tick=810000 rpm_ref=-100.00 rpm=-93.15 pos=272189 id_ref=0 id=-22 iq_ref=227 iq=120 peak=503 err=0 mt=0 fault=0
+6078 RUN tick=812000 rpm_ref=-100.00 rpm=-106.05 pos=269460 id_ref=0 id=-32 iq_ref=115 iq=82 peak=503 err=0 mt=0 fault=0
+6171 RUN tick=814000 rpm_ref=-100.00 rpm=-97.27 pos=266746 id_ref=0 id=-70 iq_ref=191 iq=103 peak=503 err=0 mt=0 fault=0
+6266 RUN tick=816000 rpm_ref=-100.00 rpm=-95.69 pos=263995 id_ref=0 id=-23 iq_ref=201 iq=109 peak=503 err=0 mt=0 fault=0
+6390 RUN tick=818000 rpm_ref=-100.00 rpm=-105.04 pos=261216 id_ref=0 id=48 iq_ref=115 iq=87 peak=503 err=0 mt=0 fault=0
+6484 RUN tick=820000 rpm_ref=-100.00 rpm=-96.42 pos=258514 id_ref=0 id=19 iq_ref=192 iq=99 peak=503 err=0 mt=0 fault=0
+6578 RUN tick=822000 rpm_ref=-100.00 rpm=-92.99 pos=255805 id_ref=0 id=-22 iq_ref=228 iq=126 peak=503 err=0 mt=0 fault=0
+6673 RUN tick=824000 rpm_ref=-100.00 rpm=-106.15 pos=253075 id_ref=0 id=-33 iq_ref=114 iq=80 peak=503 err=0 mt=0 fault=0
+6782 RUN tick=826000 rpm_ref=-100.00 rpm=-97.34 pos=250362 id_ref=0 id=-74 iq_ref=190 iq=106 peak=503 err=0 mt=0 fault=0
+6876 RUN tick=828000 rpm_ref=-100.00 rpm=-95.90 pos=247611 id_ref=0 id=-24 iq_ref=199 iq=114 peak=503 err=0 mt=0 fault=0
+6970 RUN tick=830000 rpm_ref=-100.00 rpm=-104.94 pos=244832 id_ref=0 id=45 iq_ref=116 iq=85 peak=503 err=0 mt=0 fault=0
+7079 RUN tick=832000 rpm_ref=-100.00 rpm=-96.85 pos=242130 id_ref=0 id=25 iq_ref=186 iq=94 peak=503 err=0 mt=0 fault=0
+7188 RUN tick=834000 rpm_ref=-100.00 rpm=-93.17 pos=239421 id_ref=0 id=-23 iq_ref=227 iq=118 peak=503 err=0 mt=0 fault=0
+7282 RUN tick=836000 rpm_ref=-100.00 rpm=-106.64 pos=236692 id_ref=0 id=-36 iq_ref=107 iq=79 peak=503 err=0 mt=0 fault=0
+7374 RUN tick=838000 rpm_ref=-100.00 rpm=-97.60 pos=233979 id_ref=0 id=-78 iq_ref=188 iq=108 peak=503 err=0 mt=0 fault=0
+7467 RUN tick=840000 rpm_ref=-100.00 rpm=-95.85 pos=231228 id_ref=0 id=-22 iq_ref=200 iq=106 peak=503 err=0 mt=0 fault=0
+7576 RUN tick=842000 rpm_ref=-100.00 rpm=-105.02 pos=228447 id_ref=0 id=47 iq_ref=115 iq=87 peak=503 err=0 mt=0 fault=0
+7684 RUN tick=844000 rpm_ref=-100.00 rpm=-96.47 pos=225746 id_ref=0 id=22 iq_ref=192 iq=96 peak=503 err=0 mt=0 fault=0
+7778 RUN tick=846000 rpm_ref=-100.00 rpm=-93.60 pos=223037 id_ref=0 id=-22 iq_ref=221 iq=124 peak=503 err=0 mt=0 fault=0
+7871 RUN tick=848000 rpm_ref=-100.00 rpm=-106.47 pos=220308 id_ref=0 id=-25 iq_ref=111 iq=84 peak=503 err=0 mt=0 fault=0
+7979 RUN tick=850000 rpm_ref=-100.00 rpm=-97.35 pos=217596 id_ref=0 id=-73 iq_ref=191 iq=106 peak=503 err=0 mt=0 fault=0
+8072 RUN tick=852000 rpm_ref=-100.00 rpm=-95.55 pos=214843 id_ref=0 id=-29 iq_ref=205 iq=109 peak=503 err=0 mt=0 fault=0
+8181 RUN tick=854000 rpm_ref=-100.00 rpm=-104.87 pos=212063 id_ref=0 id=46 iq_ref=117 iq=87 peak=503 err=0 mt=0 fault=0
+8276 RUN tick=856000 rpm_ref=-100.00 rpm=-97.05 pos=209361 id_ref=0 id=26 iq_ref=184 iq=100 peak=503 err=0 mt=0 fault=0
+8386 RUN tick=858000 rpm_ref=-100.00 rpm=-93.35 pos=206653 id_ref=0 id=-23 iq_ref=223 iq=121 peak=503 err=0 mt=0 fault=0
+8479 RUN tick=860000 rpm_ref=-100.00 rpm=-106.79 pos=203923 id_ref=0 id=-27 iq_ref=106 iq=82 peak=503 err=0 mt=0 fault=0
+8571 RUN tick=862000 rpm_ref=-100.00 rpm=-97.49 pos=201211 id_ref=0 id=-72 iq_ref=189 iq=105 peak=503 err=0 mt=0 fault=0
+8666 RUN tick=864000 rpm_ref=-100.00 rpm=-96.29 pos=198459 id_ref=0 id=-24 iq_ref=196 iq=114 peak=503 err=0 mt=0 fault=0
+8776 RUN tick=866000 rpm_ref=-100.00 rpm=-105.24 pos=195679 id_ref=0 id=54 iq_ref=114 iq=86 peak=503 err=0 mt=0 fault=0
+8884 RUN tick=868000 rpm_ref=-100.00 rpm=-96.62 pos=192978 id_ref=0 id=29 iq_ref=190 iq=92 peak=503 err=0 mt=0 fault=0
+8978 RUN tick=870000 rpm_ref=-100.00 rpm=-93.01 pos=190270 id_ref=0 id=-22 iq_ref=228 iq=126 peak=503 err=0 mt=0 fault=0
+9070 RUN tick=872000 rpm_ref=-100.00 rpm=-106.53 pos=187540 id_ref=0 id=-28 iq_ref=108 iq=82 peak=503 err=0 mt=0 fault=0
+9179 RUN tick=874000 rpm_ref=-100.00 rpm=-97.34 pos=184828 id_ref=0 id=-72 iq_ref=191 iq=106 peak=503 err=0 mt=0 fault=0
+9274 RUN tick=876000 rpm_ref=-100.00 rpm=-95.20 pos=182075 id_ref=0 id=-17 iq_ref=208 iq=109 peak=503 err=0 mt=0 fault=0
+9370 RUN tick=878000 rpm_ref=-100.00 rpm=-104.43 pos=179295 id_ref=0 id=53 iq_ref=123 iq=91 peak=503 err=0 mt=0 fault=0
+9477 RUN tick=880000 rpm_ref=-100.00 rpm=-96.76 pos=176594 id_ref=0 id=29 iq_ref=186 iq=91 peak=503 err=0 mt=0 fault=0
+9586 RUN tick=882000 rpm_ref=-100.00 rpm=-93.50 pos=173884 id_ref=0 id=-22 iq_ref=221 iq=127 peak=503 err=0 mt=0 fault=0
+9680 RUN tick=884000 rpm_ref=-100.00 rpm=-106.20 pos=171156 id_ref=0 id=-35 iq_ref=113 iq=79 peak=503 err=0 mt=0 fault=0
+9772 RUN tick=886000 rpm_ref=-100.00 rpm=-97.55 pos=168443 id_ref=0 id=-75 iq_ref=189 iq=107 peak=503 err=0 mt=0 fault=0
+9865 RUN tick=888000 rpm_ref=-100.00 rpm=-95.89 pos=165691 id_ref=0 id=-23 iq_ref=199 iq=115 peak=503 err=0 mt=0 fault=0
+9989 RUN tick=890000 rpm_ref=-100.00 rpm=-105.24 pos=162912 id_ref=0 id=49 iq_ref=114 iq=89 peak=503 err=0 mt=0 fault=0
+10081 RUN tick=892000 rpm_ref=-100.00 rpm=-96.42 pos=160209 id_ref=0 id=36 iq_ref=192 iq=94 peak=503 err=0 mt=0 fault=0
+10174 RUN tick=894000 rpm_ref=-100.00 rpm=-93.03 pos=157501 id_ref=0 id=-22 iq_ref=228 iq=126 peak=503 err=0 mt=0 fault=0
+10267 RUN tick=896000 rpm_ref=-100.00 rpm=-106.14 pos=154771 id_ref=0 id=-26 iq_ref=114 iq=82 peak=503 err=0 mt=0 fault=0
+10390 RUN tick=898000 rpm_ref=-100.00 rpm=-97.68 pos=152059 id_ref=0 id=-72 iq_ref=188 iq=106 peak=503 err=0 mt=0 fault=0
+10484 RUN tick=900000 rpm_ref=-100.00 rpm=-96.05 pos=149307 id_ref=0 id=-18 iq_ref=198 iq=112 peak=503 err=0 mt=0 fault=0
+10577 RUN tick=902000 rpm_ref=-100.00 rpm=-105.23 pos=146528 id_ref=0 id=51 iq_ref=114 iq=84 peak=503 err=0 mt=0 fault=0
+10671 RUN tick=904000 rpm_ref=-100.00 rpm=-96.49 pos=143826 id_ref=0 id=28 iq_ref=191 iq=95 peak=503 err=0 mt=0 fault=0
+10779 RUN tick=906000 rpm_ref=-100.00 rpm=-93.13 pos=141118 id_ref=0 id=-22 iq_ref=227 iq=117 peak=503 err=0 mt=0 fault=0
+10872 RUN tick=908000 rpm_ref=-100.00 rpm=-106.12 pos=138388 id_ref=0 id=-37 iq_ref=114 iq=78 peak=503 err=0 mt=0 fault=0
+10979 RUN tick=910000 rpm_ref=-100.00 rpm=-97.76 pos=135676 id_ref=0 id=-82 iq_ref=187 iq=111 peak=503 err=0 mt=0 fault=0
+11073 RUN tick=912000 rpm_ref=-100.00 rpm=-95.18 pos=132924 id_ref=0 id=-27 iq_ref=208 iq=115 peak=503 err=0 mt=0 fault=0
+11182 RUN tick=914000 rpm_ref=-100.00 rpm=-104.50 pos=130145 id_ref=0 id=51 iq_ref=123 iq=89 peak=503 err=0 mt=0 fault=0
+11275 RUN tick=916000 rpm_ref=-100.00 rpm=-96.57 pos=127442 id_ref=0 id=34 iq_ref=191 iq=91 peak=503 err=0 mt=0 fault=0
+11370 RUN tick=918000 rpm_ref=-100.00 rpm=-92.91 pos=124733 id_ref=0 id=-21 iq_ref=229 iq=121 peak=503 err=0 mt=0 fault=0
+11464 RUN tick=920000 rpm_ref=-100.00 rpm=-106.06 pos=122003 id_ref=0 id=-26 iq_ref=115 iq=83 peak=503 err=0 mt=0 fault=0
+11588 RUN tick=922000 rpm_ref=-100.00 rpm=-98.13 pos=119291 id_ref=0 id=-70 iq_ref=181 iq=103 peak=503 err=0 mt=0 fault=0
+11680 RUN tick=924000 rpm_ref=-100.00 rpm=-95.88 pos=116539 id_ref=0 id=-23 iq_ref=199 iq=117 peak=503 err=0 mt=0 fault=0
+11773 RUN tick=926000 rpm_ref=-100.00 rpm=-104.97 pos=113760 id_ref=0 id=58 iq_ref=116 iq=91 peak=503 err=0 mt=0 fault=0
+11866 RUN tick=928000 rpm_ref=-100.00 rpm=-96.64 pos=111057 id_ref=0 id=34 iq_ref=190 iq=93 peak=503 err=0 mt=0 fault=0
+11977 RUN tick=930000 rpm_ref=-100.00 rpm=-92.63 pos=108349 id_ref=0 id=-28 iq_ref=234 iq=121 peak=503 err=0 mt=0 fault=0
+12086 RUN tick=932000 rpm_ref=-100.00 rpm=-106.40 pos=105619 id_ref=0 id=-35 iq_ref=112 iq=79 peak=503 err=0 mt=0 fault=0
+12180 RUN tick=934000 rpm_ref=-100.00 rpm=-97.77 pos=102907 id_ref=0 id=-82 iq_ref=187 iq=111 peak=503 err=0 mt=0 fault=0
+12274 RUN tick=936000 rpm_ref=-100.00 rpm=-95.26 pos=100155 id_ref=0 id=-23 iq_ref=207 iq=117 peak=503 err=0 mt=0 fault=0
+12384 RUN tick=938000 rpm_ref=-100.00 rpm=-105.13 pos=97376 id_ref=0 id=46 iq_ref=115 iq=87 peak=503 err=0 mt=0 fault=0
+12477 RUN tick=940000 rpm_ref=-100.00 rpm=-96.63 pos=94672 id_ref=0 id=38 iq_ref=190 iq=91 peak=503 err=0 mt=0 fault=0
+12569 RUN tick=942000 rpm_ref=-100.00 rpm=-93.13 pos=91966 id_ref=0 id=-27 iq_ref=227 iq=122 peak=503 err=0 mt=0 fault=0
+12677 RUN tick=944000 rpm_ref=-100.00 rpm=-106.45 pos=89236 id_ref=0 id=-36 iq_ref=112 iq=79 peak=503 err=0 mt=0 fault=0
+12786 RUN tick=946000 rpm_ref=-100.00 rpm=-97.57 pos=86524 id_ref=0 id=-79 iq_ref=189 iq=106 peak=503 err=0 mt=0 fault=0
+12880 RUN tick=948000 rpm_ref=-100.00 rpm=-96.01 pos=83773 id_ref=0 id=-27 iq_ref=198 iq=113 peak=503 err=0 mt=0 fault=0
+12972 RUN tick=950000 rpm_ref=-100.00 rpm=-105.14 pos=80994 id_ref=0 id=47 iq_ref=115 iq=86 peak=503 err=0 mt=0 fault=0
+13066 RUN tick=952000 rpm_ref=-100.00 rpm=-96.32 pos=78290 id_ref=0 id=25 iq_ref=193 iq=94 peak=503 err=0 mt=0 fault=0
+13191 RUN tick=954000 rpm_ref=-100.00 rpm=-93.21 pos=75582 id_ref=0 id=-28 iq_ref=227 iq=119 peak=503 err=0 mt=0 fault=0
+13283 RUN tick=956000 rpm_ref=-100.00 rpm=-106.08 pos=72854 id_ref=0 id=-38 iq_ref=115 iq=82 peak=503 err=0 mt=0 fault=0
+13376 RUN tick=958000 rpm_ref=-100.00 rpm=-97.51 pos=70141 id_ref=0 id=-76 iq_ref=189 iq=106 peak=503 err=0 mt=0 fault=0
+13469 RUN tick=960000 rpm_ref=-100.00 rpm=-95.84 pos=67389 id_ref=0 id=-26 iq_ref=200 iq=116 peak=503 err=0 mt=0 fault=0
+13576 RUN tick=962000 rpm_ref=-100.00 rpm=-104.89 pos=64610 id_ref=0 id=42 iq_ref=117 iq=88 peak=503 err=0 mt=0 fault=0
+13685 RUN tick=964000 rpm_ref=-100.00 rpm=-96.45 pos=61907 id_ref=0 id=29 iq_ref=192 iq=92 peak=503 err=0 mt=0 fault=0
+13778 RUN tick=966000 rpm_ref=-100.00 rpm=-92.97 pos=59198 id_ref=0 id=-27 iq_ref=229 iq=121 peak=503 err=0 mt=0 fault=0
+13871 RUN tick=968000 rpm_ref=-100.00 rpm=-106.45 pos=56469 id_ref=0 id=-37 iq_ref=112 iq=82 peak=503 err=0 mt=0 fault=0
+13980 RUN tick=970000 rpm_ref=-100.00 rpm=-97.47 pos=53756 id_ref=0 id=-73 iq_ref=190 iq=104 peak=503 err=0 mt=0 fault=0
+14075 RUN tick=972000 rpm_ref=-100.00 rpm=-95.43 pos=51005 id_ref=0 id=-27 iq_ref=206 iq=116 peak=503 err=0 mt=0 fault=0
+14170 RUN tick=974000 rpm_ref=-100.00 rpm=-105.25 pos=48226 id_ref=0 id=49 iq_ref=114 iq=87 peak=503 err=0 mt=0 fault=0
+14277 RUN tick=976000 rpm_ref=-100.00 rpm=-96.37 pos=45522 id_ref=0 id=23 iq_ref=193 iq=94 peak=503 err=0 mt=0 fault=0
+14385 RUN tick=978000 rpm_ref=-100.00 rpm=-93.42 pos=42814 id_ref=0 id=-26 iq_ref=222 iq=131 peak=503 err=0 mt=0 fault=0
+14479 RUN tick=980000 rpm_ref=-100.00 rpm=-106.61 pos=40085 id_ref=0 id=-31 iq_ref=108 iq=84 peak=503 err=0 mt=0 fault=0
+14571 RUN tick=982000 rpm_ref=-100.00 rpm=-97.82 pos=37372 id_ref=0 id=-78 iq_ref=187 iq=106 peak=503 err=0 mt=0 fault=0
+14666 RUN tick=984000 rpm_ref=-100.00 rpm=-95.49 pos=34621 id_ref=0 id=-28 iq_ref=203 iq=120 peak=503 err=0 mt=0 fault=0
+14790 RUN tick=986000 rpm_ref=-100.00 rpm=-104.81 pos=31841 id_ref=0 id=54 iq_ref=117 iq=91 peak=503 err=0 mt=0 fault=0
+14883 RUN tick=988000 rpm_ref=-100.00 rpm=-96.42 pos=29140 id_ref=0 id=27 iq_ref=192 iq=90 peak=503 err=0 mt=0 fault=0
+14976 RUN tick=990000 rpm_ref=-100.00 rpm=-92.90 pos=26431 id_ref=0 id=-27 iq_ref=230 iq=116 peak=503 err=0 mt=0 fault=0
+15069 RUN tick=992000 rpm_ref=-100.00 rpm=-106.40 pos=23702 id_ref=0 id=-41 iq_ref=112 iq=78 peak=503 err=0 mt=0 fault=0
+15176 RUN tick=994000 rpm_ref=-100.00 rpm=-97.68 pos=20989 id_ref=0 id=-77 iq_ref=188 iq=108 peak=503 err=0 mt=0 fault=0
+15286 RUN tick=996000 rpm_ref=-100.00 rpm=-95.91 pos=18238 id_ref=0 id=-32 iq_ref=199 iq=105 peak=503 err=0 mt=0 fault=0
+15379 RUN tick=998000 rpm_ref=-100.00 rpm=-105.23 pos=15458 id_ref=0 id=49 iq_ref=114 iq=89 peak=503 err=0 mt=0 fault=0
+15473 RUN tick=1000000 rpm_ref=-100.00 rpm=-96.55 pos=12755 id_ref=0 id=26 iq_ref=191 iq=93 peak=503 err=0 mt=0 fault=0
+15581 RUN tick=1002000 rpm_ref=-100.00 rpm=-92.81 pos=10047 id_ref=0 id=-25 iq_ref=230 iq=126 peak=503 err=0 mt=0 fault=0
+15674 RUN tick=1004000 rpm_ref=-100.00 rpm=-106.15 pos=7317 id_ref=0 id=-28 iq_ref=114 iq=85 peak=503 err=0 mt=0 fault=0
+15770 RUN tick=1006000 rpm_ref=-100.00 rpm=-97.56 pos=4605 id_ref=0 id=-76 iq_ref=189 iq=105 peak=503 err=0 mt=0 fault=0
+15865 RUN tick=1008000 rpm_ref=-100.00 rpm=-95.26 pos=1854 id_ref=0 id=-31 iq_ref=208 iq=108 peak=503 err=0 mt=0 fault=0
+15887 >>> stop duration_ms=15001 reason=
+15975 OFF tick=1010000 raw=3CBD cnt=3888 deg=85.43 pos=-154 id_ref=0 id=7 iq_ref=185 iq=191 md=-1 mq=22 ia=-53 ib=-132 iavg=177 peak=503 ibus=1 ibushw=1 vb_mv=23905 err=0 mt=0 fault=0
+16102 OFF tick=1012000 raw=3DBC cnt=3952 deg=86.84 pos=-90 id_ref=0 id=7 iq_ref=185 iq=191 md=-1 mq=22 ia=-53 ib=-132 iavg=177 peak=503 ibus=3 ibushw=3 vb_mv=23905 err=0 mt=0 fault=0
+16209 OFF tick=1014000 raw=3DB9 cnt=3951 deg=86.81 pos=-91 id_ref=0 id=7 iq_ref=185 iq=191 md=-1 mq=22 ia=-53 ib=-132 iavg=177 peak=503 ibus=1 ibushw=1 vb_mv=23879 err=0 mt=0 fault=0
+16288 OFF tick=1016000 raw=3DB9 cnt=3951 deg=86.81 pos=-91 id_ref=0 id=7 iq_ref=185 iq=191 md=-1 mq=22 ia=-53 ib=-132 iavg=177 peak=503 ibus=1 ibushw=1 vb_mv=23905 err=0 mt=0 fault=0
+16381 OFF tick=1018000 raw=3DB9 cnt=3951 deg=86.81 pos=-91 id_ref=0 id=7 iq_ref=185 iq=191 md=-1 mq=22 ia=-53 ib=-132 iavg=177 peak=503 ibus=0 ibushw=0 vb_mv=23892 err=0 mt=0 fault=0

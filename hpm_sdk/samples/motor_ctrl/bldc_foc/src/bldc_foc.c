@@ -23,6 +23,7 @@
 #include "hpm_adc16_drv.h"
 #include "hpm_mcl_loop.h"
 #include "mt6816.h"
+#include "speed_loop.h"
 #include "console.h"
 #include "hpm_mchtmr_drv.h"
 #include <string.h>
@@ -162,6 +163,9 @@ static void record_adc_window(unsigned index)
     ++win->n;
 }
 static volatile float current_id_ref, current_iq_ref;
+static volatile bool speed_mode;
+static volatile float speed_ref_rpm;
+static speed_loop_t speed_loop;
 static volatile int md_milli, mq_milli;
 static volatile int iavg_ma;
 static volatile int trace[8];
@@ -176,6 +180,7 @@ static void stop_motor(enum motor_fault_code reason)
     disable_all_pwm_output();
     bridge_pending = false;
     align_mode = 0;
+    speed_mode = false;
     ibus_avg_counts = 0;
     if (running) {
         running = false;
@@ -1071,6 +1076,7 @@ static void control_tick(void)
             return;
         }
         bridge_pending = false;
+        if (speed_mode) speed_reset(&speed_loop, feedback.position);
         enable_all_pwm_output();
         return;
     }
@@ -1113,6 +1119,9 @@ static void control_tick(void)
             stop_motor(fault_none);
             return;
         }
+    } else if (speed_mode && run_ticks % SPEED_DIVIDER == 0U) {
+        current_iq_ref = speed_update(&speed_loop, speed_ref_rpm, feedback.position,
+                                      run_ticks - bad_frames);
     }
 #endif
     servo_tick(u, v);
@@ -1157,6 +1166,8 @@ static void report(void)
     mt_feedback_t enc = feedback;
     uint32_t tick = adc_ticks;
     unsigned state = running;
+    bool speed_active = speed_mode;
+    float target_rpm = speed_ref_rpm, rpm = speed_loop.rpm;
     unsigned reason = fault;
     unsigned peak = peak_adc;
     int t[8];
@@ -1165,6 +1176,15 @@ static void report(void)
     int ibus_ma = (int)((float)ibus_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
     int ibus_hw_ma = (int)((float)ibus_hw_counts() * (1000.0f / CURRENT_COUNTS_PER_AMP));
     restore_global_irq(irq);
+    if (speed_active) {
+        /* Keep the speed-mode report within the console DMA line limit. */
+        int n = snprintf(line, sizeof(line),
+            "RUN tick=%u rpm_ref=%.2f rpm=%.2f pos=%ld id_ref=%d id=%d iq_ref=%d iq=%d peak=%u err=%u mt=%u fault=%u\r\n",
+            (unsigned)tick, target_rpm, rpm, (long)enc.position, t[0], t[1], t[2], t[3],
+            peak, (unsigned)enc.errors, (unsigned)enc.status, reason);
+        if (n > 0 && n < (int)sizeof(line)) console_send(line, (unsigned)n);
+        return;
+    }
     unsigned centideg = (enc.count * 36000U + ENCODER_CPR / 2) / ENCODER_CPR;
     if (reason == fault_current) {
         int n = snprintf(line, sizeof(line),
@@ -1276,6 +1296,25 @@ static void handle_command(const char *cmd)
         start_motor();
         static const char msg[] = "ALIGN start id=1.0 iq=0 theta=0\r\n";
         console_send(msg, sizeof(msg) - 1);
+    } else if (!strncmp(cmd, "speed ", 6)) {
+        char *end;
+        float rpm = strtof(cmd + 6, &end);
+        if (end == cmd + 6 || *end || !isfinite(rpm) ||
+            fabsf(rpm) > motor0.cfg.mcl.physical.motor.rpm_max) {
+            static const char msg[] = "USAGE speed <signed rpm>\r\n";
+            console_send(msg, sizeof(msg) - 1);
+        } else if (running && speed_mode && !fault) {
+            speed_ref_rpm = rpm;
+        } else if (running) {
+            static const char msg[] = "STOP before speed mode\r\n";
+            console_send(msg, sizeof(msg) - 1);
+        } else if (!fault && still_ms >= 100U && quiet_ticks >= PWM_FREQUENCY / 20U) {
+            speed_ref_rpm = rpm;
+            current_id_ref = current_iq_ref = 0.0f;
+            speed_mode = true;
+            start_motor();
+            if (!running) speed_mode = false;
+        }
     } else if (!strncmp(cmd, "iq ", 3) || !strncmp(cmd, "current ", 8)) {
         /* q-axis current reference in Amperes; d-axis reference is zero. */
         const char *arg = cmd[0] == 'i' ? cmd + 3 : cmd + 8;
@@ -1284,6 +1323,7 @@ static void handle_command(const char *cmd)
             static const char msg[] = "USAGE iq|current [-1.45..1.45] A\r\n";
             console_send(msg, sizeof(msg) - 1);
         } else if (running && !fault) {
+            speed_mode = false;
             current_id_ref = 0;
             current_iq_ref = a;
             console_send("REF updated\r\n", 13);
@@ -1300,6 +1340,7 @@ static void handle_command(const char *cmd)
             static const char msg[] = "USAGE id [-1.45..1.45] A\r\n";
             console_send(msg, sizeof(msg) - 1);
         } else if (running && !fault) {
+            speed_mode = false;
             current_id_ref = a;
             current_iq_ref = 0;
             console_send("REF updated\r\n", 13);
@@ -1318,6 +1359,7 @@ static void handle_command(const char *cmd)
             static const char msg[] = "USAGE dq <id> <iq> [-1.45..1.45] A\r\n";
             console_send(msg, sizeof(msg) - 1);
         } else if (running && !fault) {
+            speed_mode = false;
             current_id_ref = d;
             current_iq_ref = q;
             console_send("REF updated\r\n", 13);
